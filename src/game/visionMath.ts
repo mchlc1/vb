@@ -1,6 +1,7 @@
 export interface Landmark2D {
   x: number;
   y: number;
+  z?: number;
   visibility?: number;
 }
 
@@ -30,6 +31,14 @@ export interface ArmGestureResult {
   shouldSwing: boolean;
 }
 
+export interface SkeletonDepthInput {
+  leftShoulder: Landmark2D;
+  rightShoulder: Landmark2D;
+  baselineShoulderWidth: number;
+  leftHip?: Landmark2D;
+  rightHip?: Landmark2D;
+}
+
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
@@ -46,6 +55,58 @@ export function computeBodyMoveDir(rawShoulderCenterX: number, deadzone = 0.05):
   if (Math.abs(offset) <= deadzone) return 0;
   const active = offset - Math.sign(offset) * deadzone;
   return clamp(active * 6.5, -1, 1);
+}
+
+/**
+ * Computes forward/backward movement from skeleton proximity & torso lean toward the camera:
+ * - Skeleton steps/leans FORWARD toward camera (wider shoulders vs baseline or shoulders closer in Z than hips) => positive (+1, Maju)
+ * - Skeleton steps/leans BACKWARD away from camera (narrower shoulders vs baseline or shoulders farther in Z than hips) => negative (-1, Mundur)
+ */
+export function computeSkeletonForwardDir(input: SkeletonDepthInput): number {
+  const shoulderWidth = Math.hypot(
+    input.leftShoulder.x - input.rightShoulder.x,
+    input.leftShoulder.y - input.rightShoulder.y
+  );
+
+  let widthDir = 0;
+  if (input.baselineShoulderWidth > 0.04) {
+    const ratio = shoulderWidth / input.baselineShoulderWidth;
+    if (ratio > 1.1) {
+      widthDir = clamp((ratio - 1.1) * 4.2, 0, 1);
+    } else if (ratio < 0.9) {
+      widthDir = clamp((ratio - 0.9) * 5.0, -1, 0);
+    }
+  }
+
+  let zLeanDir = 0;
+  const hasVisibleHips =
+    input.leftHip !== undefined &&
+    input.rightHip !== undefined &&
+    (input.leftHip.visibility ?? 0) > 0.35 &&
+    (input.rightHip.visibility ?? 0) > 0.35;
+
+  if (
+    hasVisibleHips &&
+    input.leftShoulder.z !== undefined &&
+    input.rightShoulder.z !== undefined &&
+    input.leftHip!.z !== undefined &&
+    input.rightHip!.z !== undefined
+  ) {
+    const avgShoulderZ = (input.leftShoulder.z + input.rightShoulder.z) * 0.5;
+    const avgHipZ = (input.leftHip!.z + input.rightHip!.z) * 0.5;
+    const relShoulderZ = avgShoulderZ - avgHipZ; // negative = shoulders closer to camera than hips
+    if (relShoulderZ < -0.15) {
+      zLeanDir = clamp((-relShoulderZ - 0.15) * 4.5, 0, 1);
+    } else if (relShoulderZ > 0.15) {
+      zLeanDir = -clamp((relShoulderZ - 0.15) * 4.5, 0, 1);
+    }
+  }
+
+  return clamp(widthDir + zLeanDir, -1, 1);
+}
+
+export function computeCombinedBodyMoveDir(lateralDir: number, forwardDepthDir: number): number {
+  return clamp(lateralDir + forwardDepthDir, -1, 1);
 }
 
 /**

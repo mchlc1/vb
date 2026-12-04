@@ -1,6 +1,8 @@
 import {
   computeArmTrackingAngles,
   computeBodyMoveDir,
+  computeCombinedBodyMoveDir,
+  computeSkeletonForwardDir,
   evaluateArmGestures,
   type ArmTrackingTarget,
   type Landmark2D,
@@ -100,6 +102,15 @@ export class VisionController {
     elbow: Landmark2D;
     wrist: Landmark2D;
   } | null = null;
+  private latestTorsoSkeleton: {
+    leftShoulder: Landmark2D;
+    rightShoulder: Landmark2D;
+    leftHip?: Landmark2D;
+    rightHip?: Landmark2D;
+    nose?: Landmark2D;
+  } | null = null;
+  private calibrationWidths: number[] = [];
+  private baselineShoulderWidth = 0;
 
   private state: VisionStateSnapshot = {
     active: false,
@@ -122,6 +133,40 @@ export class VisionController {
     const w = canvas.width;
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
+
+    // 0. Draw Upper-Body Torso Skeleton (Shoulders, Spine & Hips)
+    if (this.latestTorsoSkeleton) {
+      const { leftShoulder, rightShoulder, leftHip, rightHip, nose } = this.latestTorsoSkeleton;
+      const torsoColor =
+        this.state.tiltMoveDir > 0.15
+          ? '#34d399' // Green when skeleton moves forward (Maju)
+          : this.state.tiltMoveDir < -0.15
+          ? '#fb7185' // Rose when skeleton moves back (Mundur)
+          : 'rgba(148, 163, 184, 0.75)';
+
+      ctx.strokeStyle = torsoColor;
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(leftShoulder.x * w, leftShoulder.y * h);
+      ctx.lineTo(rightShoulder.x * w, rightShoulder.y * h);
+
+      const sMidX = (leftShoulder.x + rightShoulder.x) * 0.5;
+      const sMidY = (leftShoulder.y + rightShoulder.y) * 0.5;
+      if (nose && (nose.visibility ?? 0) > 0.35) {
+        ctx.moveTo(sMidX * w, sMidY * h);
+        ctx.lineTo(nose.x * w, nose.y * h);
+      }
+      if (leftHip && rightHip && (leftHip.visibility ?? 0) > 0.3 && (rightHip.visibility ?? 0) > 0.3) {
+        const hMidX = (leftHip.x + rightHip.x) * 0.5;
+        const hMidY = (leftHip.y + rightHip.y) * 0.5;
+        ctx.moveTo(sMidX * w, sMidY * h);
+        ctx.lineTo(hMidX * w, hMidY * h);
+        ctx.moveTo(leftHip.x * w, leftHip.y * h);
+        ctx.lineTo(rightHip.x * w, rightHip.y * h);
+      }
+      ctx.stroke();
+    }
 
     // 1. Draw Off-Arm Skeleton (Shield Arm in Cyan/Blue)
     if (this.latestOffArmPoints) {
@@ -324,12 +369,51 @@ export class VisionController {
         const lm = res.poseLandmarks;
         if (!lm || !lm[11] || !lm[12]) return;
 
-        // 1. Body Movement: Left = Mundur (-1), Right = Maju (+1)
+        // 1. Calibrate neutral shoulder width from first 8 pose frames, then track skeleton forward/back & left/right
+        const shoulderWidth = Math.hypot(lm[11].x - lm[12].x, lm[11].y - lm[12].y);
+        if (this.calibrationWidths.length < 8 && shoulderWidth > 0.05) {
+          this.calibrationWidths.push(shoulderWidth);
+          const sum = this.calibrationWidths.reduce((a, b) => a + b, 0);
+          this.baselineShoulderWidth = sum / this.calibrationWidths.length;
+        } else if (
+          this.baselineShoulderWidth > 0 &&
+          Math.abs(shoulderWidth / this.baselineShoulderWidth - 1) < 0.06
+        ) {
+          // Very gentle adaptation only while standing still in neutral posture
+          this.baselineShoulderWidth = this.baselineShoulderWidth * 0.992 + shoulderWidth * 0.008;
+        }
+
+        this.latestTorsoSkeleton = {
+          leftShoulder: lm[11],
+          rightShoulder: lm[12],
+          leftHip: lm[23],
+          rightHip: lm[24],
+          nose: lm[0],
+        };
+
         const shoulderCenterX = (lm[11].x + lm[12].x) * 0.5;
-        const moveDir = computeBodyMoveDir(shoulderCenterX, 0.05);
+        const lateralDir = computeBodyMoveDir(shoulderCenterX, 0.05);
+        const depthDir = computeSkeletonForwardDir({
+          leftShoulder: lm[11],
+          rightShoulder: lm[12],
+          baselineShoulderWidth: this.baselineShoulderWidth,
+          leftHip: lm[23],
+          rightHip: lm[24],
+        });
+
+        const moveDir = computeCombinedBodyMoveDir(lateralDir, depthDir);
         this.state.tiltMoveDir = moveDir;
-        this.state.moveLabel =
-          moveDir < -0.15 ? '← Mundur' : moveDir > 0.15 ? 'Maju →' : 'Diam';
+        if (depthDir > 0.15) {
+          this.state.moveLabel = 'Maju ↑';
+        } else if (depthDir < -0.15) {
+          this.state.moveLabel = 'Mundur ↓';
+        } else if (lateralDir > 0.15) {
+          this.state.moveLabel = 'Maju →';
+        } else if (lateralDir < -0.15) {
+          this.state.moveLabel = '← Mundur';
+        } else {
+          this.state.moveLabel = 'Diam';
+        }
 
         // 2. Sword Arm + Off-Arm Detection
         const rVis = (lm[12]?.visibility ?? 0) + (lm[14]?.visibility ?? 0) + (lm[16]?.visibility ?? 0);
@@ -473,6 +557,9 @@ export class VisionController {
     this.prevHandWrist = null;
     this.latestArmPoints = null;
     this.latestOffArmPoints = null;
+    this.latestTorsoSkeleton = null;
     this.latestHandLandmarks = null;
+    this.calibrationWidths = [];
+    this.baselineShoulderWidth = 0;
   }
 }

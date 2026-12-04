@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   computeArmTrackingAngles,
   computeBodyMoveDir,
+  computeCombinedBodyMoveDir,
+  computeSkeletonForwardDir,
   evaluateArmGestures,
 } from './visionMath';
 
@@ -18,6 +20,48 @@ test('computeBodyMoveDir moves backward (left/-1) when body leans left and forwa
   // Mirrored webcam: leaning RIGHT in self-view means rawX < 0.5 -> positive (MAJU)
   const rightDir = computeBodyMoveDir(0.28);
   assert.ok(rightDir > 0, `Expected positive moveDir when body leans right, got ${rightDir}`);
+});
+
+test('computeSkeletonForwardDir detects skeleton stepping/leaning forward toward camera as +1 (Maju) and back as -1 (Mundur)', () => {
+  const baselineWidth = 0.25;
+
+  // Neutral distance -> 0
+  const neutral = computeSkeletonForwardDir({
+    leftShoulder: { x: 0.62, y: 0.4, z: 0 },
+    rightShoulder: { x: 0.37, y: 0.4, z: 0 },
+    baselineShoulderWidth: baselineWidth,
+  });
+  assert.equal(neutral, 0);
+
+  // Stepping closer to camera (shoulder width expands from 0.25 -> 0.33) -> positive Maju
+  const stepForward = computeSkeletonForwardDir({
+    leftShoulder: { x: 0.665, y: 0.4, z: 0 },
+    rightShoulder: { x: 0.335, y: 0.4, z: 0 },
+    baselineShoulderWidth: baselineWidth,
+  });
+  assert.ok(stepForward > 0.5, `Expected positive forward moveDir when skeleton steps closer, got ${stepForward}`);
+
+  // Stepping back away from camera (shoulder width shrinks from 0.25 -> 0.18) -> negative Mundur
+  const stepBack = computeSkeletonForwardDir({
+    leftShoulder: { x: 0.59, y: 0.4, z: 0 },
+    rightShoulder: { x: 0.41, y: 0.4, z: 0 },
+    baselineShoulderWidth: baselineWidth,
+  });
+  assert.ok(stepBack < -0.5, `Expected negative moveDir when skeleton steps back, got ${stepBack}`);
+
+  // Leaning torso forward toward camera (shoulders significantly closer in Z than hips) -> positive Maju
+  const leanForward = computeSkeletonForwardDir({
+    leftShoulder: { x: 0.625, y: 0.4, z: -0.32, visibility: 0.9 },
+    rightShoulder: { x: 0.375, y: 0.4, z: -0.32, visibility: 0.9 },
+    leftHip: { x: 0.6, y: 0.78, z: 0.02, visibility: 0.9 },
+    rightHip: { x: 0.4, y: 0.78, z: 0.02, visibility: 0.9 },
+    baselineShoulderWidth: baselineWidth,
+  });
+  assert.ok(leanForward > 0.5, `Expected positive forward moveDir when torso leans toward camera, got ${leanForward}`);
+
+  // Combined movement stays clamped to [-1, 1]
+  assert.equal(computeCombinedBodyMoveDir(0.7, 0.8), 1);
+  assert.equal(computeCombinedBodyMoveDir(-0.7, -0.8), -1);
 });
 
 test('computeArmTrackingAngles raises sword arm when wrist is high and lowers when wrist is low', () => {

@@ -86,7 +86,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               onClick={onOpenAudit}
               className="py-2.5 px-3 rounded-md border border-amber-900/70 bg-[#1a1109]/92 hover:border-amber-400/70 text-amber-100 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-amber-400"
             >
-              Delay & 3D Audit
+              Poster &amp; Info
             </button>
           </div>
         </div>
