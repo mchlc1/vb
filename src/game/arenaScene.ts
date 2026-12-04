@@ -94,44 +94,52 @@ export function mountArenaScene(
   );
   camera.position.set(-1.5, 4.1, 11.2);
 
-  // Studio IBL Environment for realistic bronze/iron reflections
+  // Studio IBL Environment (kept low so shadow sides stay deep and dramatic)
   const pmremGenerator = new THREE.PMREMGenerator(renderer);
   const roomEnv = new RoomEnvironment();
   const envRT = pmremGenerator.fromScene(roomEnv, 0.04);
   scene.environment = envRT.texture;
-  scene.environmentIntensity = 0.72;
+  scene.environmentIntensity = 0.24;
   roomEnv.dispose();
   pmremGenerator.dispose();
 
-  // Golden Afternoon Sunlight & Mediterranean Bounce Lighting Rig
-  const hemiLight = new THREE.HemisphereLight(0x9bc7f2, 0xb28247, 0.74);
+  // High-Contrast Late-Afternoon Golden Sun & Deep Umber Shadow Fill
+  const SUN_POSITION = new THREE.Vector3(16, 11.5, 9.5);
+  const sunGroundLen = Math.hypot(SUN_POSITION.x, SUN_POSITION.z);
+  const sunShadowDir = {
+    x: -SUN_POSITION.x / sunGroundLen,
+    z: -SUN_POSITION.z / sunGroundLen,
+  };
+
+  const hemiLight = new THREE.HemisphereLight(0x88b4e6, 0x1c1209, 0.32);
   scene.add(hemiLight);
 
-  const sunLight = new THREE.DirectionalLight(0xffe0aa, 2.25);
-  sunLight.position.set(14, 18, 11);
+  const sunLight = new THREE.DirectionalLight(0xffcb78, 3.25);
+  sunLight.position.copy(SUN_POSITION);
   sunLight.castShadow = !isSoftwareGl;
-  sunLight.shadow.mapSize.set(1024, 1024);
-  sunLight.shadow.camera.near = 1;
-  sunLight.shadow.camera.far = 52;
-  sunLight.shadow.camera.left = -16;
-  sunLight.shadow.camera.right = 16;
-  sunLight.shadow.camera.top = 16;
-  sunLight.shadow.camera.bottom = -16;
-  sunLight.shadow.bias = -0.0005;
-  sunLight.shadow.normalBias = 0.02;
+  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.radius = 1.5;
+  sunLight.shadow.camera.near = 2;
+  sunLight.shadow.camera.far = 48;
+  sunLight.shadow.camera.left = -18;
+  sunLight.shadow.camera.right = 18;
+  sunLight.shadow.camera.top = 18;
+  sunLight.shadow.camera.bottom = -18;
+  sunLight.shadow.bias = -0.0004;
+  sunLight.shadow.normalBias = 0.025;
   scene.add(sunLight);
 
-  const warmRimLight = new THREE.DirectionalLight(0xffbd6f, 0.85);
+  const warmRimLight = new THREE.DirectionalLight(0xff9f48, 0.34);
   warmRimLight.position.set(-12, 7, -10);
   scene.add(warmRimLight);
 
-  // Subtle warm torch glow inside the vaulted underground/arena portals
-  const portalGlowLeft = new THREE.PointLight(0xff8c32, 7.5, 11, 1.6);
-  portalGlowLeft.position.set(-6.5, 2.1, -8.5);
+  // Subtle recessed torch glow deep inside the shadowed vaulted portals
+  const portalGlowLeft = new THREE.PointLight(0xff8c32, 3.0, 8, 1.8);
+  portalGlowLeft.position.set(-6.5, 1.9, -9.5);
   scene.add(portalGlowLeft);
 
-  const portalGlowRight = new THREE.PointLight(0xff8c32, 7.5, 11, 1.6);
-  portalGlowRight.position.set(6.5, 2.1, -8.5);
+  const portalGlowRight = new THREE.PointLight(0xff8c32, 3.0, 8, 1.8);
+  portalGlowRight.position.set(6.5, 1.9, -9.5);
   scene.add(portalGlowRight);
 
   // Procedural Historical Roman Textures
@@ -173,9 +181,9 @@ export function mountArenaScene(
 
   const darkStoneMat = trackM(
     new THREE.MeshStandardMaterial({
-      color: 0x382b1e,
-      roughness: 0.94,
-      metalness: 0.04,
+      color: 0x140d08,
+      roughness: 0.96,
+      metalness: 0.02,
     })
   );
 
@@ -231,6 +239,8 @@ export function mountArenaScene(
   const curbRing = new THREE.Mesh(trackG(new THREE.TorusGeometry(11.55, 0.22, 10, 56)), warmStoneMat);
   curbRing.rotation.x = Math.PI / 2;
   curbRing.position.y = 0.04;
+  curbRing.castShadow = !isSoftwareGl;
+  curbRing.receiveShadow = !isSoftwareGl;
   scene.add(curbRing);
 
   // 3. Podium Wall & Three Vaulted Underground / Vomitoria Entrances
@@ -245,6 +255,20 @@ export function mountArenaScene(
   podiumInst.castShadow = !isSoftwareGl;
   podiumInst.receiveShadow = !isSoftwareGl;
 
+  // Grounded podium perimeter cast & ambient-occlusion shadow strip on the sand
+  const archOcclMat = trackM(
+    new THREE.MeshBasicMaterial({
+      map: textures.archOcclShadowMap,
+      transparent: true,
+      opacity: 0.86,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    })
+  );
+  const podiumShadowGeo = trackG(new THREE.PlaneGeometry(2.5, 2.85));
+  const podiumShadowInst = new THREE.InstancedMesh(podiumShadowGeo, archOcclMat, PODIUM_SEGMENTS);
+
   let podiumCount = 0;
   for (let i = 0; i < PODIUM_SEGMENTS; i++) {
     const t = i / (PODIUM_SEGMENTS - 1);
@@ -254,22 +278,56 @@ export function mountArenaScene(
     if (nearPortal) continue;
 
     const r = 11.9;
-    _dummyObj.position.set(Math.sin(angle) * r, 0.72, Math.cos(angle) * r);
+    const px = Math.sin(angle) * r;
+    const pz = Math.cos(angle) * r;
+    _dummyObj.position.set(px, 0.72, pz);
     _dummyObj.rotation.set(0, angle, 0);
     _dummyObj.scale.set(1, 1, 1);
     _dummyObj.updateMatrix();
-    podiumInst.setMatrixAt(podiumCount++, _dummyObj.matrix);
+    podiumInst.setMatrixAt(podiumCount, _dummyObj.matrix);
+
+    // Inner sand edge shadow cast inward from podium wall + directional sun offset
+    const sr = 10.95;
+    _dummyObj.rotation.order = 'YXZ';
+    _dummyObj.position.set(
+      Math.sin(angle) * sr + sunShadowDir.x * 0.48,
+      0.02,
+      Math.cos(angle) * sr + sunShadowDir.z * 0.48
+    );
+    _dummyObj.rotation.set(-Math.PI / 2, angle, 0);
+    _dummyObj.scale.set(1, 1, 1);
+    _dummyObj.updateMatrix();
+    podiumShadowInst.setMatrixAt(podiumCount, _dummyObj.matrix);
+    _dummyObj.rotation.order = 'XYZ';
+
+    podiumCount++;
   }
   podiumInst.count = podiumCount;
   podiumInst.computeBoundingSphere();
+  podiumShadowInst.count = podiumCount;
+  podiumShadowInst.computeBoundingSphere();
   scene.add(podiumInst);
+  scene.add(podiumShadowInst);
 
   // Construct 3 Vaulted Stone Entrances (Jambs, Arch Voussoir, Recessed Tunnel & Portcullis Bars)
   const jambGeo = trackG(new THREE.BoxGeometry(0.48, 2.3, 1.15));
   const lintelGeo = trackG(new THREE.BoxGeometry(3.15, 0.36, 1.25));
   const portalArchGeo = trackG(new THREE.TorusGeometry(1.06, 0.25, 8, 16, Math.PI));
   const tunnelRecessGeo = trackG(new THREE.BoxGeometry(2.12, 2.25, 0.9));
+  const archSoffitGeo = trackG(new THREE.BoxGeometry(2.1, 0.35, 0.95));
   const portcullisBarGeo = trackG(new THREE.CylinderGeometry(0.032, 0.032, 1.7, 6));
+  const gateThresholdGeo = trackG(new THREE.PlaneGeometry(3.4, 3.8));
+  const jambShadowGeo = trackG(new THREE.PlaneGeometry(1.5, 2.2));
+  const gateShadowMat = trackM(
+    new THREE.MeshBasicMaterial({
+      map: textures.archOcclShadowMap,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    })
+  );
 
   portalAngles.forEach((angle) => {
     const portalGroup = new THREE.Group();
@@ -280,29 +338,56 @@ export function mountArenaScene(
 
     const lJamb = new THREE.Mesh(jambGeo, travertineMat);
     lJamb.position.set(-1.14, 1.15, 0.08);
+    lJamb.castShadow = !isSoftwareGl;
+    lJamb.receiveShadow = !isSoftwareGl;
     portalGroup.add(lJamb);
 
     const rJamb = new THREE.Mesh(jambGeo, travertineMat);
     rJamb.position.set(1.14, 1.15, 0.08);
+    rJamb.castShadow = !isSoftwareGl;
+    rJamb.receiveShadow = !isSoftwareGl;
     portalGroup.add(rJamb);
 
     const corniceCap = new THREE.Mesh(lintelGeo, warmStoneMat);
     corniceCap.position.set(0, 3.25, 0.12);
+    corniceCap.castShadow = !isSoftwareGl;
+    corniceCap.receiveShadow = !isSoftwareGl;
     portalGroup.add(corniceCap);
 
     const arch = new THREE.Mesh(portalArchGeo, travertineMat);
     arch.position.set(0, 2.15, 0.42);
+    arch.castShadow = !isSoftwareGl;
+    arch.receiveShadow = !isSoftwareGl;
     portalGroup.add(arch);
 
-    // Recessed shadowed tunnel opening behind the stone jambs & arch
+    // Recessed shadowed tunnel opening + dark soffit ceiling behind the stone jambs & arch
     const recess = new THREE.Mesh(tunnelRecessGeo, darkStoneMat);
     recess.position.set(0, 1.12, -0.35);
+    recess.receiveShadow = !isSoftwareGl;
     portalGroup.add(recess);
+
+    const archSoffit = new THREE.Mesh(archSoffitGeo, darkStoneMat);
+    archSoffit.position.set(0, 2.38, -0.05);
+    portalGroup.add(archSoffit);
+
+    // Deep gate threshold shadow spilling onto the arena sand + jamb base contact shadows
+    const thresholdShadow = new THREE.Mesh(gateThresholdGeo, gateShadowMat);
+    thresholdShadow.rotation.x = -Math.PI / 2;
+    thresholdShadow.position.set(0, 0.025, 1.25);
+    portalGroup.add(thresholdShadow);
+
+    for (const jx of [-1.14, 1.14]) {
+      const jambShadow = new THREE.Mesh(jambShadowGeo, gateShadowMat);
+      jambShadow.rotation.x = -Math.PI / 2;
+      jambShadow.position.set(jx, 0.028, 0.55);
+      portalGroup.add(jambShadow);
+    }
 
     // Raised bronze/iron portcullis grate framed inside the arch
     for (let b = -3; b <= 3; b++) {
       const bar = new THREE.Mesh(portcullisBarGeo, bronzeMat);
       bar.position.set(b * 0.24, 2.05, 0.12);
+      bar.castShadow = !isSoftwareGl;
       portalGroup.add(bar);
     }
 
@@ -353,13 +438,23 @@ export function mountArenaScene(
   const archInst = new THREE.InstancedMesh(archGeo, travertineMat, BAY_COUNT * 2);
   pierInst.castShadow = !isSoftwareGl;
   pierInst.receiveShadow = !isSoftwareGl;
+  colInst.castShadow = !isSoftwareGl;
+  colInst.receiveShadow = !isSoftwareGl;
   archInst.castShadow = !isSoftwareGl;
+  archInst.receiveShadow = !isSoftwareGl;
+
+  // Base contact & directional shadow strips beneath every pier and engaged column
+  const colShadowGeo = trackG(new THREE.PlaneGeometry(1.7, 2.45));
+  const colShadowInst = new THREE.InstancedMesh(colShadowGeo, archOcclMat, PIER_COUNT * 2);
 
   // Attic Story Wall & Velarium Wooden Masts along the 3rd upper level
   const atticGeo = trackG(new THREE.BoxGeometry(3.25, 2.75, 0.9));
   const atticInst = new THREE.InstancedMesh(atticGeo, travertineMat, BAY_COUNT);
+  atticInst.castShadow = !isSoftwareGl;
+  atticInst.receiveShadow = !isSoftwareGl;
   const mastGeo = trackG(new THREE.CylinderGeometry(0.08, 0.1, 3.1, 6));
   const mastInst = new THREE.InstancedMesh(mastGeo, timberMat, PIER_COUNT);
+  mastInst.castShadow = !isSoftwareGl;
 
   let pIdx = 0;
   for (let tier = 0; tier < 2; tier++) {
@@ -377,13 +472,24 @@ export function mountArenaScene(
       pierInst.setMatrixAt(pIdx, _dummyObj.matrix);
 
       // Engaged Classical Column on inner arena face of each pier
-      _dummyObj.position.set(
-        Math.sin(angle) * (FACADE_RADIUS - 0.65),
-        baseY + 1.85,
-        Math.cos(angle) * (FACADE_RADIUS - 0.65)
-      );
+      const colX = Math.sin(angle) * (FACADE_RADIUS - 0.65);
+      const colZ = Math.cos(angle) * (FACADE_RADIUS - 0.65);
+      _dummyObj.position.set(colX, baseY + 1.85, colZ);
       _dummyObj.updateMatrix();
       colInst.setMatrixAt(pIdx, _dummyObj.matrix);
+
+      // Grounded column & pier base shadow on the upper arcade ledges
+      _dummyObj.rotation.order = 'YXZ';
+      _dummyObj.position.set(
+        colX + sunShadowDir.x * 0.32,
+        baseY + 0.18,
+        colZ + sunShadowDir.z * 0.32
+      );
+      _dummyObj.rotation.set(-Math.PI / 2, angle, 0);
+      _dummyObj.scale.set(1, 1, 1);
+      _dummyObj.updateMatrix();
+      colShadowInst.setMatrixAt(pIdx, _dummyObj.matrix);
+      _dummyObj.rotation.order = 'XYZ';
 
       if (tier === 1) {
         _dummyObj.position.set(
@@ -400,9 +506,11 @@ export function mountArenaScene(
   }
   pierInst.computeBoundingSphere();
   colInst.computeBoundingSphere();
+  colShadowInst.computeBoundingSphere();
   mastInst.computeBoundingSphere();
   scene.add(pierInst);
   scene.add(colInst);
+  scene.add(colShadowInst);
   scene.add(mastInst);
 
   let aIdx = 0;
@@ -432,12 +540,24 @@ export function mountArenaScene(
   scene.add(archInst);
   scene.add(atticInst);
 
-  // Horizontal Entablature Cornice Rings across all 3 Colosseum levels
+  // Horizontal Entablature Cornice Rings across all 3 Colosseum levels + deep underside shadow bands
   const corniceGeo = trackG(
     new THREE.CylinderGeometry(
       FACADE_RADIUS + 0.65,
       FACADE_RADIUS + 0.65,
       0.44,
+      40,
+      1,
+      true,
+      ARC_START - 0.04,
+      ARC_SPAN + 0.08
+    )
+  );
+  const corniceUnderGeo = trackG(
+    new THREE.CylinderGeometry(
+      FACADE_RADIUS + 0.35,
+      FACADE_RADIUS + 0.35,
+      0.24,
       40,
       1,
       true,
@@ -453,16 +573,33 @@ export function mountArenaScene(
       side: THREE.DoubleSide,
     })
   );
+  const corniceUnderMat = trackM(
+    new THREE.MeshStandardMaterial({
+      color: 0x160e08,
+      roughness: 0.96,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    })
+  );
   for (const cy of [4.8, 8.6, 12.4, 15.3]) {
     const cornice = new THREE.Mesh(corniceGeo, corniceMat);
     cornice.position.y = cy;
+    cornice.castShadow = !isSoftwareGl;
+    cornice.receiveShadow = !isSoftwareGl;
     scene.add(cornice);
+
+    const underShadowBand = new THREE.Mesh(corniceUnderGeo, corniceUnderMat);
+    underShadowBand.position.y = cy - 0.34;
+    scene.add(underShadowBand);
   }
 
   // 6. Populate 80 AD Spectator Crowd (~720 cheering citizens), Roman Legionaries, Centurions, Aquila Bearers & City Skyline
   const population = buildRomanColosseumPopulation(
     scene,
     textures.scutumMap,
+    textures.contactShadowMap,
+    textures.castShadowOvalMap,
+    sunShadowDir,
     travertineMat,
     warmStoneMat,
     !isSoftwareGl
@@ -475,6 +612,8 @@ export function mountArenaScene(
     textures.armorWeaveBump,
     textures.scutumMap,
     textures.contactShadowMap,
+    textures.castShadowOvalMap,
+    sunShadowDir,
     !isSoftwareGl
   );
   const botRig: FighterRig = createGladiatorRig(
@@ -483,6 +622,8 @@ export function mountArenaScene(
     textures.armorWeaveBump,
     textures.scutumMap,
     textures.contactShadowMap,
+    textures.castShadowOvalMap,
+    sunShadowDir,
     !isSoftwareGl
   );
   scene.add(playerRig.root);

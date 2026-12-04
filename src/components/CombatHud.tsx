@@ -1,9 +1,16 @@
 import React from 'react';
 import { type CombatPhase } from '../game/combatEngine';
+import { getCharacterSpec, type CharacterId } from '../game/characters';
 import { type VisionStateSnapshot } from '../game/visionInput';
+import { WEAPON_LIST, getWeaponSpec, type WeaponId } from '../game/weapons';
+import { CharacterIcon } from './CharacterIcon';
+import { WeaponIcon } from './WeaponIcon';
 
 export interface HudSnapshot {
+  playerCharacter: CharacterId;
+  playerWeapon: WeaponId;
   playerHp: number;
+  playerMaxHp: number;
   playerGhostHp: number;
   playerStamina: number;
   playerPhase: CombatPhase;
@@ -31,6 +38,7 @@ interface CombatHudProps {
   visionStatus: VisionStateSnapshot;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   pipCanvasRef: React.RefObject<HTMLCanvasElement | null>;
+  onSelectWeapon: (weapon: WeaponId) => void;
   onToggleMute: () => void;
   onPause: () => void;
   onRestart: () => void;
@@ -53,58 +61,99 @@ export const CombatHud: React.FC<CombatHudProps> = ({
   visionStatus,
   videoRef,
   pipCanvasRef,
+  onSelectWeapon,
   onToggleMute,
   onPause,
   onRestart,
 }) => {
   const playerStance = getStanceLabel(hud.playerPhase, hud.playerGuarding);
   const botStance = getStanceLabel(hud.botPhase, hud.botGuarding);
+  const activeChar = getCharacterSpec(hud.playerCharacter);
+  const activeWeapon = getWeaponSpec(hud.playerWeapon);
+  const hpPct = Math.max(0, Math.min(100, (hud.playerHp / Math.max(1, hud.playerMaxHp)) * 100));
+  const ghostPct = Math.max(0, Math.min(100, (hud.playerGhostHp / Math.max(1, hud.playerMaxHp)) * 100));
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-4 md:p-6">
       {/* Top Perimeter Duel Bars + Utility Buttons */}
       <div className="flex items-start justify-between gap-4 w-full">
-        {/* Player Plate (Top-Left) */}
-        <div className="w-64 sm:w-80 bg-[#0a101f]/90 border border-cyan-500/35 rounded-md p-3">
-          <div className="flex items-baseline justify-between mb-1.5">
-            <div className="flex items-center gap-2">
-              <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
-                <path d="M12 2L20 7V15L12 22L4 15V7L12 2Z" fill="#083344" stroke="#06b6d4" strokeWidth="2" />
-                <path d="M12 6V17" stroke="#67e8f9" strokeWidth="2" />
-              </svg>
-              <span className="font-display text-xs font-bold tracking-wider text-sky-300">
-                MURMILLO
-              </span>
+        {/* Player Plate + Compact Live Weapon Bar (Top-Left) */}
+        <div className="flex flex-col gap-1.5">
+          <div className="w-64 sm:w-80 bg-[#0a101f]/90 border border-cyan-500/35 rounded-md p-3">
+            <div className="flex items-baseline justify-between mb-1.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <CharacterIcon character={hud.playerCharacter} className="w-4 h-4 shrink-0" />
+                <span
+                  data-testid="hud-player-weapon"
+                  className="font-display text-xs font-bold tracking-wider text-sky-300 truncate"
+                >
+                  {activeChar.name.toUpperCase()} · {activeWeapon.name.toUpperCase()}
+                </span>
+              </div>
+              <div className="flex items-baseline gap-2 shrink-0">
+                <span className="text-[11px] font-mono-num text-slate-400">{playerStance}</span>
+                <span
+                  data-testid="player-hp-value"
+                  className="font-mono-num text-lg font-bold text-slate-50 leading-none"
+                >
+                  {Math.round(hud.playerHp)}
+                </span>
+              </div>
             </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-[11px] font-mono-num text-slate-400">{playerStance}</span>
-              <span
-                data-testid="player-hp-value"
-                className="font-mono-num text-lg font-bold text-slate-50 leading-none"
-              >
-                {Math.round(hud.playerHp)}
-              </span>
+
+            {/* HP Bar with delayed trailing ghost damage fill */}
+            <div className="relative h-3 w-full bg-slate-950 border border-slate-800 rounded-xs overflow-hidden">
+              <div
+                className="absolute inset-y-0 left-0 bg-amber-400/70 transition-none"
+                style={{ width: `${ghostPct}%` }}
+              />
+              <div
+                className="absolute inset-y-0 left-0 bg-cyan-400"
+                style={{ width: `${hpPct}%` }}
+              />
+            </div>
+
+            {/* Stamina Bar */}
+            <div className="mt-1.5 h-1.5 w-full bg-slate-950 rounded-xs overflow-hidden">
+              <div
+                className="h-full bg-amber-400"
+                style={{ width: `${Math.max(0, Math.min(100, hud.playerStamina))}%` }}
+              />
             </div>
           </div>
 
-          {/* HP Bar with delayed trailing ghost damage fill */}
-          <div className="relative h-3 w-full bg-slate-950 border border-slate-800 rounded-xs overflow-hidden">
-            <div
-              className="absolute inset-y-0 left-0 bg-amber-400/70 transition-none"
-              style={{ width: `${Math.max(0, Math.min(100, hud.playerGhostHp))}%` }}
-            />
-            <div
-              className="absolute inset-y-0 left-0 bg-cyan-400"
-              style={{ width: `${Math.max(0, Math.min(100, hud.playerHp))}%` }}
-            />
-          </div>
-
-          {/* Stamina Bar */}
-          <div className="mt-1.5 h-1.5 w-full bg-slate-950 rounded-xs overflow-hidden">
-            <div
-              className="h-full bg-amber-400"
-              style={{ width: `${Math.max(0, Math.min(100, hud.playerStamina))}%` }}
-            />
+          {/* Quick In-Duel Weapon Switcher */}
+          <div
+            className="flex items-center gap-1 pointer-events-auto"
+            role="group"
+            aria-label="Ganti senjata cepat"
+          >
+            {WEAPON_LIST.map((w) => {
+              const active = w.id === hud.playerWeapon;
+              return (
+                <button
+                  key={w.id}
+                  type="button"
+                  tabIndex={-1}
+                  data-hud-weapon={w.id}
+                  aria-pressed={active}
+                  title={`${w.name} [${w.hotkey}] · DMG ${w.damage}`}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onSelectWeapon(w.id);
+                  }}
+                  className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-mono-num border transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#1b1208]/95 border-amber-400 text-amber-200'
+                      : 'bg-[#0a101f]/85 border-slate-700/80 text-slate-300 hover:border-amber-400/70 hover:text-amber-100'
+                  }`}
+                >
+                  <WeaponIcon weapon={w.id} className="w-3.5 h-3.5 shrink-0" />
+                  <span>{w.hotkey}</span>
+                  <span className="hidden sm:inline">{w.name}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -266,7 +315,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
         )}
 
         <div className="text-[11px] text-amber-100 bg-[#140d07]/80 px-3 py-1 rounded-md tracking-wide">
-          A / D Move · Shift Dash · Space / Click Strike · E / Right-Click Parry · P Pause
+          1–4 Senjata · A / D Move · Shift Dash · Space / Click Strike · E / Right-Click Parry · P Pause
         </div>
       </div>
     </div>

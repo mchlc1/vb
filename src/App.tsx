@@ -11,11 +11,15 @@ import { TitleOverlay } from './components/TitleOverlay';
 import { mountArenaScene, type ArenaSceneHandle } from './game/arenaScene';
 import {
   createInitialDuelState,
+  setPlayerCharacter,
+  setPlayerWeapon,
   stepDuelSimulation,
   type DuelState,
   type GameScreenState,
   type MatchStats,
 } from './game/combatEngine';
+import { getCharacterSpec, type CharacterId } from './game/characters';
+import { getWeaponByHotkey, type WeaponId } from './game/weapons';
 import { SoundFX } from './game/soundFx';
 import { VisionController, type VisionStateSnapshot } from './game/visionInput';
 
@@ -29,7 +33,10 @@ function getInitialScreen(): GameScreenState {
 
 function buildHudSnapshot(state: DuelState): HudSnapshot {
   return {
+    playerCharacter: state.player.character,
+    playerWeapon: state.player.weapon,
     playerHp: state.player.hp,
+    playerMaxHp: state.player.maxHp,
     playerGhostHp: state.player.ghostHp,
     playerStamina: state.player.stamina,
     playerPhase: state.player.phase,
@@ -63,6 +70,8 @@ export default function App() {
   const lastHudSyncRef = useRef(0);
 
   const [screen, setScreen] = useState<GameScreenState>(initialScreen);
+  const [selectedCharacter, setSelectedCharacter] = useState<CharacterId>('murmillo');
+  const [selectedWeapon, setSelectedWeapon] = useState<WeaponId>('gladius');
   const [showAudit, setShowAudit] = useState(false);
   const [visionEnabled, setVisionEnabled] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -98,6 +107,10 @@ export default function App() {
 
   const visionEnabledRef = useRef(visionEnabled);
   visionEnabledRef.current = visionEnabled;
+  const selectedCharacterRef = useRef(selectedCharacter);
+  selectedCharacterRef.current = selectedCharacter;
+  const selectedWeaponRef = useRef(selectedWeapon);
+  selectedWeaponRef.current = selectedWeapon;
 
   const pushCallout = useCallback((text: string, tone: CalloutItem['tone']) => {
     const id = calloutIdRef.current++;
@@ -122,13 +135,46 @@ export default function App() {
     syncBodyState(screen);
   }, [screen, syncBodyState]);
 
+  const handleSelectCharacter = useCallback((character: CharacterId) => {
+    const spec = getCharacterSpec(character);
+    setSelectedCharacter(character);
+    selectedCharacterRef.current = character;
+    setSelectedWeapon(spec.defaultWeapon);
+    selectedWeaponRef.current = spec.defaultWeapon;
+
+    if (setPlayerCharacter(duelRef.current, character, true)) {
+      setHud(buildHudSnapshot(duelRef.current));
+    } else if (duelRef.current.screen === 'paused' || duelRef.current.screen === 'gameover') {
+      duelRef.current.player.character = character;
+      duelRef.current.player.maxHp = spec.maxHp;
+      duelRef.current.player.weapon = spec.defaultWeapon;
+      setHud(buildHudSnapshot(duelRef.current));
+    }
+  }, []);
+
+  const handleSelectWeapon = useCallback((weapon: WeaponId) => {
+    setSelectedWeapon(weapon);
+    selectedWeaponRef.current = weapon;
+    if (setPlayerWeapon(duelRef.current, weapon)) {
+      setHud(buildHudSnapshot(duelRef.current));
+    } else if (duelRef.current.screen === 'paused' || duelRef.current.screen === 'gameover') {
+      duelRef.current.player.weapon = weapon;
+      setHud(buildHudSnapshot(duelRef.current));
+    }
+  }, []);
+
   const startNewDuel = useCallback(() => {
     sfxRef.current.unlock();
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
     clearInputs();
-    const fresh = createInitialDuelState('playing');
+    const fresh = createInitialDuelState(
+      'playing',
+      selectedWeaponRef.current,
+      'gladius',
+      selectedCharacterRef.current
+    );
     duelRef.current = fresh;
     setHud(buildHudSnapshot(fresh));
     setCallouts([]);
@@ -139,7 +185,12 @@ export default function App() {
 
   const returnToTitle = useCallback(() => {
     clearInputs();
-    const fresh = createInitialDuelState('title');
+    const fresh = createInitialDuelState(
+      'title',
+      selectedWeaponRef.current,
+      'gladius',
+      selectedCharacterRef.current
+    );
     duelRef.current = fresh;
     setHud(buildHudSnapshot(fresh));
     setCallouts([]);
@@ -322,6 +373,13 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       const cur = duelRef.current.screen;
 
+      const hotkeyWeapon = getWeaponByHotkey(e.key);
+      if (hotkeyWeapon && !showAudit) {
+        e.preventDefault();
+        handleSelectWeapon(hotkeyWeapon);
+        return;
+      }
+
       if (cur === 'title' && !showAudit) {
         if (e.code === 'Enter' || e.code === 'Space') {
           e.preventDefault();
@@ -393,7 +451,7 @@ export default function App() {
       window.removeEventListener('blur', onVisibilityOrBlur);
       document.removeEventListener('visibilitychange', onVisibilityOrBlur);
     };
-  }, [clearInputs, showAudit, startNewDuel, toggleMute, togglePause]);
+  }, [clearInputs, handleSelectWeapon, showAudit, startNewDuel, toggleMute, togglePause]);
 
   // Direct Canvas Pointer Combat Controls (Left Click = Strike, Right Click = Guard/Parry)
   const handleArenaPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -425,6 +483,10 @@ export default function App() {
 
       {screen === 'title' && (
         <TitleOverlay
+          selectedCharacter={selectedCharacter}
+          onSelectCharacter={handleSelectCharacter}
+          selectedWeapon={selectedWeapon}
+          onSelectWeapon={handleSelectWeapon}
           visionEnabled={visionEnabled}
           onToggleVision={() => setVisionEnabled((v) => !v)}
           onStart={startNewDuel}
@@ -441,6 +503,7 @@ export default function App() {
           visionStatus={visionStatus}
           videoRef={videoRef}
           pipCanvasRef={pipCanvasRef}
+          onSelectWeapon={handleSelectWeapon}
           onToggleMute={toggleMute}
           onPause={togglePause}
           onRestart={startNewDuel}
@@ -453,6 +516,10 @@ export default function App() {
           winner={endStats.winner}
           botHpRemaining={endStats.botHpRemaining}
           stats={endStats.stats}
+          selectedCharacter={selectedCharacter}
+          onSelectCharacter={handleSelectCharacter}
+          selectedWeapon={selectedWeapon}
+          onSelectWeapon={handleSelectWeapon}
           onResume={togglePause}
           onRestart={startNewDuel}
           onReturnTitle={returnToTitle}

@@ -8,6 +8,8 @@ export interface ProceduralTextureSet {
   armorWeaveBump: THREE.CanvasTexture;
   scutumMap: THREE.CanvasTexture;
   contactShadowMap: THREE.CanvasTexture;
+  castShadowOvalMap: THREE.CanvasTexture;
+  archOcclShadowMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -196,19 +198,54 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   scutumMap.colorSpace = THREE.SRGBColorSpace;
   scutumMap.anisotropy = maxAnisotropy;
 
-  // 6. Radial Contact Shadow Disc Texture
+  // 6. Deep Radial Contact Shadow Disc Texture
   const shadowCanvas = document.createElement('canvas');
   shadowCanvas.width = 128;
   shadowCanvas.height = 128;
   const sCtx = shadowCanvas.getContext('2d')!;
-  const grad = sCtx.createRadialGradient(64, 64, 6, 64, 64, 60);
-  grad.addColorStop(0, 'rgba(26, 16, 6, 0.72)');
-  grad.addColorStop(0.55, 'rgba(26, 16, 6, 0.34)');
-  grad.addColorStop(1, 'rgba(26, 16, 6, 0)');
+  const grad = sCtx.createRadialGradient(64, 64, 8, 64, 64, 61);
+  grad.addColorStop(0, 'rgba(10, 6, 2, 0.94)');
+  grad.addColorStop(0.45, 'rgba(12, 7, 3, 0.68)');
+  grad.addColorStop(0.75, 'rgba(16, 10, 4, 0.24)');
+  grad.addColorStop(1, 'rgba(16, 10, 4, 0)');
   sCtx.fillStyle = grad;
   sCtx.fillRect(0, 0, 128, 128);
   const contactShadowMap = new THREE.CanvasTexture(shadowCanvas);
   contactShadowMap.colorSpace = THREE.SRGBColorSpace;
+
+  // 7. Elongated Directional Cast-Shadow Silhouette Texture (sun-projected figure shadow)
+  const castCanvas = document.createElement('canvas');
+  castCanvas.width = 256;
+  castCanvas.height = 128;
+  const cCtx = castCanvas.getContext('2d')!;
+  cCtx.save();
+  cCtx.translate(128, 64);
+  cCtx.scale(1.0, 0.48);
+  const castGrad = cCtx.createRadialGradient(0, 0, 14, 0, 0, 118);
+  castGrad.addColorStop(0, 'rgba(9, 5, 2, 0.92)');
+  castGrad.addColorStop(0.42, 'rgba(11, 6, 2, 0.78)');
+  castGrad.addColorStop(0.74, 'rgba(14, 8, 3, 0.36)');
+  castGrad.addColorStop(1, 'rgba(14, 8, 3, 0)');
+  cCtx.fillStyle = castGrad;
+  cCtx.fillRect(-128, -135, 256, 270);
+  cCtx.restore();
+  const castShadowOvalMap = new THREE.CanvasTexture(castCanvas);
+  castShadowOvalMap.colorSpace = THREE.SRGBColorSpace;
+
+  // 8. Architectural Ambient Occlusion & Portal Threshold Shadow Texture
+  const occlCanvas = document.createElement('canvas');
+  occlCanvas.width = 128;
+  occlCanvas.height = 128;
+  const oCtx = occlCanvas.getContext('2d')!;
+  const occlGrad = oCtx.createRadialGradient(64, 64, 10, 64, 64, 62);
+  occlGrad.addColorStop(0, 'rgba(8, 5, 2, 0.94)');
+  occlGrad.addColorStop(0.5, 'rgba(10, 6, 2, 0.66)');
+  occlGrad.addColorStop(0.82, 'rgba(12, 7, 3, 0.2)');
+  occlGrad.addColorStop(1, 'rgba(12, 7, 3, 0)');
+  oCtx.fillStyle = occlGrad;
+  oCtx.fillRect(0, 0, 128, 128);
+  const archOcclShadowMap = new THREE.CanvasTexture(occlCanvas);
+  archOcclShadowMap.colorSpace = THREE.SRGBColorSpace;
 
   return {
     arenaFloorMap,
@@ -218,6 +255,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     armorWeaveBump,
     scutumMap,
     contactShadowMap,
+    castShadowOvalMap,
+    archOcclShadowMap,
     dispose: () => {
       arenaFloorMap.dispose();
       arenaFloorBump.dispose();
@@ -226,6 +265,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       armorWeaveBump.dispose();
       scutumMap.dispose();
       contactShadowMap.dispose();
+      castShadowOvalMap.dispose();
+      archOcclShadowMap.dispose();
     },
   };
 }

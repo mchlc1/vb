@@ -6,9 +6,13 @@ import {
   PLAYER_WINDUP_DURATION,
   clampDeltaTime,
   createInitialDuelState,
+  setPlayerCharacter,
+  setPlayerWeapon,
   stepDuelSimulation,
   type StepInputs,
 } from './combatEngine';
+import { GLADIATOR_CHARACTERS } from './characters';
+import { GLADIATOR_WEAPONS } from './weapons';
 
 const idleInputs: StepInputs = {
   moveDir: 0,
@@ -90,7 +94,7 @@ test('timed guard within parry window triggers PERFECT PARRY, stuns bot, and tak
   stepDuelSimulation(state, 0.016, { ...idleInputs, guardHeld: true });
   stepDuelSimulation(state, 0.035, { ...idleInputs, guardHeld: true });
 
-  assert.equal(state.player.hp, 100);
+  assert.equal(state.player.hp, state.player.maxHp);
   assert.equal(state.bot.phase, 'STUNNED');
   assert.equal(state.stats.perfectParries, 1);
   assert.ok(state.events.some((e) => e.type === 'PERFECT_PARRY'));
@@ -118,4 +122,99 @@ test('player reaches 0 HP on lethal hit and transitions cleanly to gameover afte
     stepDuelSimulation(state, 0.05, idleInputs);
   }
   assert.equal(state.screen, 'gameover');
+});
+
+test('Trident strikes from long range (2.9m) where Gladius whiffs, and Hasta deals heavy damage', () => {
+  // Gladius whiffs at 2.9m
+  const gladiusState = createInitialDuelState('playing', 'gladius');
+  gladiusState.player.x = -1.45;
+  gladiusState.bot.x = 1.45; // 2.9m apart
+  stepDuelSimulation(gladiusState, 0.016, { ...idleInputs, attackJustPressed: true });
+  stepDuelSimulation(gladiusState, 0.045, idleInputs);
+  stepDuelSimulation(gladiusState, 0.045, idleInputs);
+  stepDuelSimulation(gladiusState, 0.04, idleInputs);
+  assert.equal(gladiusState.bot.hp, 100);
+  assert.ok(gladiusState.events.some((e) => e.type === 'WHIFF'));
+
+  // Trident lands hit at 2.9m
+  const tridentState = createInitialDuelState('playing', 'trident');
+  tridentState.player.x = -1.45;
+  tridentState.bot.x = 1.45;
+  stepDuelSimulation(tridentState, 0.016, { ...idleInputs, attackJustPressed: true });
+  for (let i = 0; i < 4; i++) {
+    stepDuelSimulation(tridentState, 0.04, idleInputs);
+  }
+  assert.equal(tridentState.bot.hp, 100 - GLADIATOR_WEAPONS.trident.damage);
+
+  // Hasta deals 23 damage in range
+  const hastaState = createInitialDuelState('playing', 'hasta');
+  hastaState.player.x = 0;
+  hastaState.bot.x = 2.1;
+  stepDuelSimulation(hastaState, 0.016, { ...idleInputs, attackJustPressed: true });
+  for (let i = 0; i < 5; i++) {
+    stepDuelSimulation(hastaState, 0.04, idleInputs);
+  }
+  assert.equal(hastaState.bot.hp, 100 - GLADIATOR_WEAPONS.hasta.damage);
+});
+
+test('Sica swings faster with lower stamina cost, and setPlayerWeapon guards active attacks', () => {
+  const sicaState = createInitialDuelState('playing', 'sica');
+  assert.equal(setPlayerWeapon(sicaState, 'trident'), true);
+  assert.equal(sicaState.player.weapon, 'trident');
+  assert.equal(setPlayerWeapon(sicaState, 'sica'), true);
+
+  sicaState.player.x = 0;
+  sicaState.bot.x = 1.6;
+  stepDuelSimulation(sicaState, 0.016, { ...idleInputs, attackJustPressed: true });
+  assert.equal(sicaState.player.stamina, 100 - GLADIATOR_WEAPONS.sica.staminaCost);
+  assert.equal(setPlayerWeapon(sicaState, 'hasta'), false);
+});
+
+test('Character specialties apply Murmillo 120 HP & wider parry, Hoplomachus +22% damage, Retiarius +0.25m reach, and Thraex stamina regen', () => {
+  // 1. Murmillo 120 HP & wide parry window (0.31s > base 0.26s)
+  const murmilloState = createInitialDuelState('playing', 'gladius', 'gladius', 'murmillo');
+  assert.equal(murmilloState.player.maxHp, 120);
+  assert.equal(murmilloState.player.hp, 120);
+  murmilloState.player.x = 0;
+  murmilloState.bot.x = 1.8;
+  murmilloState.player.isGuarding = true;
+  murmilloState.player.guardTimer = 0.29; // past base 0.26s, within Murmillo 0.34s
+  murmilloState.bot.phase = 'ACTIVE';
+  murmilloState.bot.phaseTimer = 0.04;
+  murmilloState.bot.phaseDuration = 0.11;
+  murmilloState.bot.hasRegisteredHit = false;
+  stepDuelSimulation(murmilloState, 0.016, { ...idleInputs, guardHeld: true });
+  assert.ok(murmilloState.events.some((e) => e.type === 'PERFECT_PARRY'));
+
+  // 2. Hoplomachus +22% Hasta damage (23 * 1.22 = 28)
+  const hoploState = createInitialDuelState('playing', 'hasta', 'gladius', 'hoplomachus');
+  assert.equal(hoploState.player.maxHp, GLADIATOR_CHARACTERS.hoplomachus.maxHp);
+  hoploState.player.x = 0;
+  hoploState.bot.x = 2.0;
+  stepDuelSimulation(hoploState, 0.016, { ...idleInputs, attackJustPressed: true });
+  for (let i = 0; i < 5; i++) {
+    stepDuelSimulation(hoploState, 0.04, idleInputs);
+  }
+  assert.equal(hoploState.bot.hp, 100 - Math.round(GLADIATOR_WEAPONS.hasta.damage * GLADIATOR_CHARACTERS.hoplomachus.damageMult));
+
+  // 3. Retiarius +0.25m reach bonus hits at 3.32m with Trident
+  const retiState = createInitialDuelState('playing', 'trident', 'gladius', 'retiarius');
+  retiState.player.x = -1.66;
+  retiState.bot.x = 1.66; // 3.32m apart (> 3.15m base Trident, <= 3.40m Retiarius Trident)
+  stepDuelSimulation(retiState, 0.016, { ...idleInputs, attackJustPressed: true });
+  for (let i = 0; i < 4; i++) {
+    stepDuelSimulation(retiState, 0.04, idleInputs);
+  }
+  assert.equal(retiState.bot.hp, 100 - GLADIATOR_WEAPONS.trident.damage);
+
+  // 4. Thraex faster stamina regen & setPlayerCharacter equips default weapon on title
+  const titleState = createInitialDuelState('title');
+  assert.equal(setPlayerCharacter(titleState, 'thraex'), true);
+  assert.equal(titleState.player.weapon, 'sica');
+  assert.equal(titleState.player.hp, GLADIATOR_CHARACTERS.thraex.maxHp);
+
+  titleState.screen = 'playing';
+  titleState.player.stamina = 40;
+  stepDuelSimulation(titleState, 0.05, idleInputs);
+  assert.ok(titleState.player.stamina > 40 + 26 * 0.05, 'Thraex should regenerate stamina faster than baseline');
 });

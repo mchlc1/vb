@@ -1,6 +1,14 @@
 import React from 'react';
+import { CHARACTER_LIST, getCharacterSpec, type CharacterId } from '../game/characters';
+import { WEAPON_LIST, getWeaponSpec, type WeaponId } from '../game/weapons';
+import { CharacterIcon } from './CharacterIcon';
+import { WeaponIcon } from './WeaponIcon';
 
 interface TitleOverlayProps {
+  selectedCharacter: CharacterId;
+  onSelectCharacter: (character: CharacterId) => void;
+  selectedWeapon: WeaponId;
+  onSelectWeapon: (weapon: WeaponId) => void;
   visionEnabled: boolean;
   onToggleVision: () => void;
   onStart: () => void;
@@ -8,20 +16,29 @@ interface TitleOverlayProps {
 }
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
+  selectedCharacter,
+  onSelectCharacter,
+  selectedWeapon,
+  onSelectWeapon,
   visionEnabled,
   onToggleVision,
   onStart,
   onOpenAudit,
 }) => {
+  const activeChar = getCharacterSpec(selectedCharacter);
+  const activeWeapon = getWeaponSpec(selectedWeapon);
+  const effectiveDamage = Math.round(activeWeapon.damage * activeChar.damageMult);
+  const effectiveRange = (activeWeapon.strikeRange + activeChar.rangeBonus).toFixed(2);
+  const speedPct = Math.round(activeChar.moveSpeedMult * 100);
+
   return (
-    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-6 md:p-12 bg-gradient-to-r from-[#140d07]/90 via-[#140d07]/48 to-transparent">
+    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-4 md:p-8 bg-gradient-to-r from-[#140d07]/92 via-[#140d07]/54 to-transparent">
       {/* Asymmetric Left-Third Composition over Wide-Angle 80 AD Colosseum */}
-      <div className="my-auto max-w-md pointer-events-auto">
-        <div className="mb-5 flex items-center gap-3">
-          {/* Custom Inline SVG Roman Aquila Crest Emblem */}
+      <div className="my-auto max-w-md pointer-events-auto overflow-y-auto max-h-[86vh] pr-1">
+        <div className="mb-3 flex items-center gap-3">
           <svg
             viewBox="0 0 48 48"
-            className="w-11 h-11 shrink-0"
+            className="w-10 h-10 shrink-0"
             aria-hidden="true"
           >
             <polygon
@@ -42,37 +59,129 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             />
           </svg>
           <div>
-            <h1 className="font-display text-4xl md:text-5xl font-bold tracking-tight text-amber-50 leading-none">
+            <h1 className="font-display text-3xl md:text-4xl font-bold tracking-tight text-amber-50 leading-none">
               AETHER BLADE
             </h1>
-            <p className="text-xs font-mono-num tracking-widest text-amber-400 mt-1.5">
+            <p className="text-[11px] font-mono-num tracking-widest text-amber-400 mt-1">
               ROME 80 AD · COLOSSEUM ARENA
             </p>
           </div>
         </div>
 
-        <p className="text-sm md:text-base text-amber-100/90 leading-relaxed mb-7 max-w-sm">
-          Step onto the sunlit sands of the Flavian Amphitheatre with zero-delay
-          gladius strikes, scutum shield parries, and live arm tracking.
-        </p>
+        {/* Step 1: Historical Gladiator Class Selection */}
+        <div className="mb-3 max-w-sm">
+          <div className="flex items-baseline justify-between mb-1.5">
+            <span className="text-[11px] font-mono-num uppercase tracking-wider text-amber-300 font-semibold">
+              Pilih Gladiator (Keahlian)
+            </span>
+            <span className="text-[11px] font-mono-num text-amber-200/85">
+              {activeChar.titleLabel}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Pilih karakter gladiator">
+            {CHARACTER_LIST.map((c) => {
+              const isSelected = c.id === selectedCharacter;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  data-character={c.id}
+                  aria-pressed={isSelected}
+                  onClick={() => onSelectCharacter(c.id)}
+                  className={`text-left px-2.5 py-1.5 rounded-md border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                    isSelected
+                      ? 'bg-[#2a190a]/95 border-amber-400 text-amber-50'
+                      : 'bg-[#170f08]/90 border-amber-900/65 text-amber-200/85 hover:border-amber-500/75 hover:text-amber-50'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <CharacterIcon character={c.id} className="w-4 h-4 shrink-0" />
+                    <span className="font-display text-xs font-bold tracking-wide truncate">
+                      {c.name}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-amber-200/75 mt-0.5 truncate">
+                    {c.perkSummary}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Step 2: Historical Gladiator Weapon Armory */}
+        <div className="mb-3 max-w-sm">
+          <div className="flex items-baseline justify-between mb-1.5">
+            <span className="text-[11px] font-mono-num uppercase tracking-wider text-amber-300 font-semibold">
+              Pilih Senjata [1–4]
+            </span>
+            <span className="text-[11px] font-mono-num text-amber-200/80">
+              {activeWeapon.roleLabel}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Pilih senjata gladiator">
+            {WEAPON_LIST.map((w) => {
+              const isSelected = w.id === selectedWeapon;
+              return (
+                <button
+                  key={w.id}
+                  type="button"
+                  data-weapon={w.id}
+                  aria-pressed={isSelected}
+                  onClick={() => onSelectWeapon(w.id)}
+                  className={`text-left px-2.5 py-1.5 rounded-md border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                    isSelected
+                      ? 'bg-[#2a190a]/95 border-amber-400 text-amber-50'
+                      : 'bg-[#170f08]/90 border-amber-900/65 text-amber-200/85 hover:border-amber-500/75 hover:text-amber-50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <WeaponIcon weapon={w.id} className="w-4 h-4 shrink-0" />
+                      <span className="font-display text-xs font-bold tracking-wide truncate">
+                        {w.name}
+                      </span>
+                    </div>
+                    <span className="text-[10px] font-mono-num text-amber-400/90 shrink-0">
+                      [{w.hotkey}]
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Live Combined Character + Weapon Build Readout */}
+          <div
+            data-testid="selected-build-stats"
+            className="mt-2 px-2.5 py-1.5 rounded bg-[#140d07]/90 border border-amber-900/50 text-[11px] font-mono-num text-amber-200 flex items-center justify-between"
+          >
+            <span>HP {activeChar.maxHp}</span>
+            <span>DMG {effectiveDamage}</span>
+            <span>Jarak {effectiveRange}m</span>
+            <span>Gerak {speedPct}%</span>
+          </div>
+        </div>
 
         {/* <= 3 Menu Actions Total */}
-        <div className="flex flex-col gap-3 max-w-xs">
+        <div className="flex flex-col gap-2 max-w-sm">
           <button
             type="button"
             data-start="true"
             onClick={onStart}
-            className="w-full py-3.5 px-6 rounded-md bg-amber-500 hover:bg-amber-400 active:bg-amber-600 text-stone-950 font-display font-bold text-base tracking-wide transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 whitespace-nowrap"
+            className="w-full py-3 px-5 rounded-md bg-amber-500 hover:bg-amber-400 active:bg-amber-600 text-stone-950 font-display font-bold text-sm md:text-base tracking-wide transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 whitespace-nowrap truncate"
           >
-            Start Duel
+            Start Duel · {activeChar.name} ({activeWeapon.name})
           </button>
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={onToggleVision}
               aria-pressed={visionEnabled}
-              className={`py-2.5 px-3 rounded-md border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-amber-400 ${
+              className={`py-2 px-3 rounded-md border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-amber-400 ${
                 visionEnabled
                   ? 'bg-amber-950/90 border-amber-400 text-amber-200'
                   : 'bg-[#1a1109]/92 border-amber-900/70 text-amber-100 hover:border-amber-500/70'
@@ -84,7 +193,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             <button
               type="button"
               onClick={onOpenAudit}
-              className="py-2.5 px-3 rounded-md border border-amber-900/70 bg-[#1a1109]/92 hover:border-amber-400/70 text-amber-100 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-amber-400"
+              className="py-2 px-3 rounded-md border border-amber-900/70 bg-[#1a1109]/92 hover:border-amber-400/70 text-amber-100 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-amber-400"
             >
               Poster &amp; Info
             </button>
@@ -94,6 +203,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
       {/* High-Contrast Control Hint over Sunlit Arena Sand */}
       <div className="self-start text-xs text-amber-100 bg-[#140d07]/80 px-3 py-1.5 rounded-md tracking-wide">
+        <span>1–4 Senjata</span>
+        <span className="mx-2 text-amber-500/70">·</span>
         <span>A / D Move</span>
         <span className="mx-2 text-amber-500/70">·</span>
         <span>Shift Dash</span>
@@ -102,7 +213,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         <span className="mx-2 text-amber-500/70">·</span>
         <span>E / Right-Click Parry</span>
         <span className="mx-2 text-amber-500/70">·</span>
-        <span>Enter / Space to Start</span>
+        <span>Enter / Space Start</span>
       </div>
     </div>
   );

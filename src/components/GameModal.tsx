@@ -1,11 +1,19 @@
 import React from 'react';
+import { CHARACTER_LIST, type CharacterId } from '../game/characters';
 import { type GameScreenState, type MatchStats } from '../game/combatEngine';
+import { WEAPON_LIST, type WeaponId } from '../game/weapons';
+import { CharacterIcon } from './CharacterIcon';
+import { WeaponIcon } from './WeaponIcon';
 
 interface GameModalProps {
   screen: Exclude<GameScreenState, 'title' | 'playing'>;
   winner: 'player' | 'bot' | null;
   botHpRemaining: number;
   stats: MatchStats;
+  selectedCharacter: CharacterId;
+  onSelectCharacter: (character: CharacterId) => void;
+  selectedWeapon: WeaponId;
+  onSelectWeapon: (weapon: WeaponId) => void;
   onResume: () => void;
   onRestart: () => void;
   onReturnTitle: () => void;
@@ -16,6 +24,10 @@ export const GameModal: React.FC<GameModalProps> = ({
   winner,
   botHpRemaining,
   stats,
+  selectedCharacter,
+  onSelectCharacter,
+  selectedWeapon,
+  onSelectWeapon,
   onResume,
   onRestart,
   onReturnTitle,
@@ -44,7 +56,7 @@ export const GameModal: React.FC<GameModalProps> = ({
         >
           {heading}
         </h2>
-        <p className="text-xs text-slate-400 mt-1 mb-5">
+        <p className="text-xs text-slate-400 mt-1 mb-4">
           {isPause
             ? 'Simulation suspended'
             : isVictory
@@ -53,7 +65,7 @@ export const GameModal: React.FC<GameModalProps> = ({
         </p>
 
         {/* 3 Tabular Stat Tiles */}
-        <div className="grid grid-cols-3 gap-2.5 mb-6 text-left">
+        <div className="grid grid-cols-3 gap-2.5 mb-4 text-left">
           <div className="bg-[#060a14] border border-slate-800 rounded-md p-3">
             <div className="text-[11px] text-slate-400">
               {isVictory || isPause ? 'Damage Dealt' : 'Bot HP Left'}
@@ -74,6 +86,63 @@ export const GameModal: React.FC<GameModalProps> = ({
             <div className="text-[11px] text-slate-400">Max Combo</div>
             <div className="font-mono-num text-xl font-bold text-amber-300 mt-0.5">
               {stats.maxCombo}x
+            </div>
+          </div>
+        </div>
+
+        {/* Character & Weapon Switcher before Resuming or Playing Again */}
+        <div className="mb-4 text-left space-y-2.5">
+          <div>
+            <div className="text-[11px] font-mono-num text-amber-300/90 mb-1">
+              Pilih Karakter Gladiator
+            </div>
+            <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Pilih karakter gladiator">
+              {CHARACTER_LIST.map((c) => {
+                const active = c.id === selectedCharacter;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onSelectCharacter(c.id)}
+                    className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded border text-[10px] font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#2a190a] border-amber-400 text-amber-100'
+                        : 'bg-[#060a14] border-slate-800 text-slate-300 hover:border-amber-500/70'
+                    }`}
+                  >
+                    <CharacterIcon character={c.id} className="w-4 h-4" />
+                    <span className="truncate max-w-full">{c.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-[11px] font-mono-num text-amber-300/90 mb-1">
+              Pilih Senjata Gladiator
+            </div>
+            <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Pilih senjata gladiator">
+              {WEAPON_LIST.map((w) => {
+                const active = w.id === selectedWeapon;
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onSelectWeapon(w.id)}
+                    className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded border text-[10px] font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#2a190a] border-amber-400 text-amber-100'
+                        : 'bg-[#060a14] border-slate-800 text-slate-300 hover:border-amber-500/70'
+                    }`}
+                  >
+                    <WeaponIcon weapon={w.id} className="w-4 h-4" />
+                    <span className="truncate max-w-full">{w.name}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

@@ -1,3 +1,6 @@
+import { getCharacterSpec, type CharacterId } from './characters';
+import { getWeaponSpec, type WeaponId } from './weapons';
+
 export type GameScreenState = 'title' | 'playing' | 'paused' | 'gameover';
 
 export type CombatPhase =
@@ -34,6 +37,8 @@ export interface CombatEvent {
 
 export interface FighterState {
   id: 'player' | 'bot';
+  character: CharacterId;
+  weapon: WeaponId;
   x: number;
   vx: number;
   hp: number;
@@ -107,14 +112,22 @@ export const BOT_RECOVERY_DURATION = 0.24;
 export const PERFECT_PARRY_WINDOW = 0.26;
 export const ATTACK_BUFFER_WINDOW = 0.13;
 
-function createFighter(id: 'player' | 'bot', x: number): FighterState {
+function createFighter(
+  id: 'player' | 'bot',
+  x: number,
+  weapon: WeaponId = 'gladius',
+  character: CharacterId = 'murmillo'
+): FighterState {
+  const maxHp = id === 'player' ? getCharacterSpec(character).maxHp : 100;
   return {
     id,
+    character,
+    weapon,
     x,
     vx: 0,
-    hp: 100,
-    maxHp: 100,
-    ghostHp: 100,
+    hp: maxHp,
+    maxHp,
+    ghostHp: maxHp,
     stamina: 100,
     maxStamina: 100,
     phase: 'IDLE',
@@ -132,11 +145,16 @@ function createFighter(id: 'player' | 'bot', x: number): FighterState {
   };
 }
 
-export function createInitialDuelState(screen: GameScreenState = 'title'): DuelState {
+export function createInitialDuelState(
+  screen: GameScreenState = 'title',
+  playerWeapon: WeaponId = 'gladius',
+  botWeapon: WeaponId = 'gladius',
+  playerCharacter: CharacterId = 'murmillo'
+): DuelState {
   return {
     screen,
-    player: createFighter('player', -2.3),
-    bot: createFighter('bot', 2.3),
+    player: createFighter('player', -2.3, playerWeapon, playerCharacter),
+    bot: createFighter('bot', 2.3, botWeapon, 'murmillo'),
     botAi: {
       policy: 'RUSHER',
       decisionTimer: 0.45,
@@ -160,6 +178,38 @@ export function createInitialDuelState(screen: GameScreenState = 'title'): DuelS
   };
 }
 
+export function setPlayerWeapon(state: DuelState, weapon: WeaponId): boolean {
+  if (state.screen !== 'title' && state.player.phase !== 'IDLE') {
+    return false;
+  }
+  state.player.weapon = weapon;
+  return true;
+}
+
+export function setPlayerCharacter(
+  state: DuelState,
+  character: CharacterId,
+  equipDefaultWeapon = true
+): boolean {
+  if (state.screen !== 'title' && state.player.phase !== 'IDLE') {
+    return false;
+  }
+  const spec = getCharacterSpec(character);
+  state.player.character = character;
+  state.player.maxHp = spec.maxHp;
+  if (state.screen === 'title') {
+    state.player.hp = spec.maxHp;
+    state.player.ghostHp = spec.maxHp;
+  } else {
+    state.player.hp = Math.min(state.player.hp, spec.maxHp);
+    state.player.ghostHp = Math.min(state.player.ghostHp, spec.maxHp);
+  }
+  if (equipDefaultWeapon) {
+    state.player.weapon = spec.defaultWeapon;
+  }
+  return true;
+}
+
 export function clampDeltaTime(rawDt: number): number {
   if (!Number.isFinite(rawDt) || rawDt <= 0) return 0;
   return Math.min(rawDt, 0.05);
@@ -170,9 +220,13 @@ export function getPhaseProgress(fighter: FighterState): number {
   return Math.max(0, Math.min(1, fighter.phaseTimer / fighter.phaseDuration));
 }
 
-function startAttack(fighter: FighterState, windupDuration: number, isCounterBonus = false): boolean {
+function startAttack(
+  fighter: FighterState,
+  windupDuration: number,
+  isCounterBonus = false,
+  staminaCost = 14
+): boolean {
   if (fighter.phase !== 'IDLE' && fighter.phase !== 'RECOVERY') return false;
-  const staminaCost = 14;
   if (fighter.stamina < staminaCost) return false;
 
   fighter.stamina = Math.max(0, fighter.stamina - staminaCost);
@@ -215,7 +269,8 @@ function resolveStrikeImpact(
   state: DuelState,
   attacker: FighterState,
   defender: FighterState,
-  baseDamage: number
+  baseDamage: number,
+  strikeRange: number = STRIKE_RANGE
 ) {
   if (attacker.hasRegisteredHit) return;
   if (attacker.phase !== 'ACTIVE') return;
@@ -226,7 +281,7 @@ function resolveStrikeImpact(
   const dist = Math.abs(attacker.x - defender.x);
   const contactX = (attacker.x + defender.x) * 0.5;
 
-  if (dist > STRIKE_RANGE || defender.invulnTimer > 0) {
+  if (dist > strikeRange || defender.invulnTimer > 0) {
     state.events.push({
       type: 'WHIFF',
       x: attacker.x + (attacker.id === 'player' ? 1.1 : -1.1),
@@ -236,8 +291,11 @@ function resolveStrikeImpact(
   }
 
   // Defender is guarding: check Perfect Parry vs Standard Block
+  const defenderChar = defender.id === 'player' ? getCharacterSpec(defender.character) : null;
+  const parryWindow = PERFECT_PARRY_WINDOW + (defenderChar?.parryWindowBonus ?? 0);
+
   if (defender.isGuarding && defender.phase !== 'STUNNED' && defender.phase !== 'KO') {
-    if (defender.guardTimer <= PERFECT_PARRY_WINDOW) {
+    if (defender.guardTimer <= parryWindow) {
       // Perfect Parry!
       attacker.phase = 'STUNNED';
       attacker.phaseTimer = 0;
@@ -267,7 +325,7 @@ function resolveStrikeImpact(
     }
 
     // Standard Block
-    const chipDamage = 3;
+    const chipDamage = Math.max(1, Math.round(3 * (defenderChar?.blockDamageScale ?? 1)));
     defender.hp = Math.max(0, defender.hp - chipDamage);
     defender.stamina = Math.max(0, defender.stamina - 16);
     defender.hitFlashTimer = 0.04;
@@ -465,6 +523,7 @@ export function stepDuelSimulation(
   }
 
   const { player, bot } = state;
+  const playerChar = getCharacterSpec(player.character);
 
   // Cooldowns & Stamina regen
   player.invulnTimer = Math.max(0, player.invulnTimer - dt);
@@ -473,7 +532,10 @@ export function stepDuelSimulation(
   player.attackBufferTimer = Math.max(0, player.attackBufferTimer - dt);
 
   if (player.phase === 'IDLE' && !player.isGuarding) {
-    player.stamina = Math.min(player.maxStamina, player.stamina + 26 * dt);
+    player.stamina = Math.min(
+      player.maxStamina,
+      player.stamina + 26 * playerChar.staminaRegenMult * dt
+    );
   }
   if (bot.phase === 'IDLE' && !bot.isGuarding) {
     bot.stamina = Math.min(bot.maxStamina, bot.stamina + 22 * dt);
@@ -511,9 +573,9 @@ export function stepDuelSimulation(
   ) {
     const dashDir = inputs.moveDir !== 0 ? Math.sign(inputs.moveDir) : 1;
     player.stamina -= 22;
-    player.dashCooldown = 0.45;
+    player.dashCooldown = 0.45 * playerChar.dashCooldownMult;
     player.invulnTimer = 0.16;
-    player.vx = dashDir * 12.5;
+    player.vx = dashDir * 12.5 * Math.min(1.15, playerChar.moveSpeedMult);
     player.phase = 'IDLE';
     player.phaseTimer = 0;
     player.isGuarding = false;
@@ -524,13 +586,22 @@ export function stepDuelSimulation(
     });
   }
 
+  const playerWeapon = getWeaponSpec(player.weapon);
+
   // Trigger buffered Player Attack
   if (
     player.attackBufferTimer > 0 &&
     (player.phase === 'IDLE' || (player.phase === 'RECOVERY' && getPhaseProgress(player) >= 0.65))
   ) {
     const counterBonus = bot.phase === 'STUNNED';
-    if (startAttack(player, PLAYER_WINDUP_DURATION, counterBonus)) {
+    if (
+      startAttack(
+        player,
+        playerWeapon.windupDuration,
+        counterBonus,
+        playerWeapon.staminaCost
+      )
+    ) {
       player.attackBufferTimer = 0;
       // Forward step momentum on swing
       if (Math.abs(bot.x - player.x) > 1.75) {
@@ -540,7 +611,9 @@ export function stepDuelSimulation(
   }
 
   // Player horizontal locomotion
-  const maxMoveSpeed = player.isGuarding ? 2.6 : player.phase === 'IDLE' ? 5.6 : 2.1;
+  const maxMoveSpeed =
+    (player.isGuarding ? 2.6 : player.phase === 'IDLE' ? 5.6 : 2.1) *
+    playerChar.moveSpeedMult;
   if (Math.abs(inputs.moveDir) > 0.05 && player.phase !== 'STUNNED') {
     const targetVx = inputs.moveDir * maxMoveSpeed;
     player.vx += (targetVx - player.vx) * (1 - Math.exp(-16 * dt));
@@ -556,16 +629,28 @@ export function stepDuelSimulation(
   }
 
   // Advance Combat Phases & Fire Swing Audio on ACTIVE entry
-  advanceFighterPhase(player, dt, PLAYER_ACTIVE_DURATION, PLAYER_RECOVERY_DURATION, () => {
-    state.events.push({ type: 'PLAYER_SWING', x: player.x + 0.8, y: 1.4 });
-  });
+  advanceFighterPhase(
+    player,
+    dt,
+    playerWeapon.activeDuration,
+    playerWeapon.recoveryDuration,
+    () => {
+      state.events.push({ type: 'PLAYER_SWING', x: player.x + 0.8, y: 1.4 });
+    }
+  );
   advanceFighterPhase(bot, dt, BOT_ACTIVE_DURATION, BOT_RECOVERY_DURATION, () => {
     state.events.push({ type: 'BOT_SWING', x: bot.x - 0.8, y: 1.4 });
   });
 
   // Resolve Hitboxes strictly inside ACTIVE phase peak!
-  resolveStrikeImpact(state, player, bot, 16);
-  resolveStrikeImpact(state, bot, player, 14);
+  resolveStrikeImpact(
+    state,
+    player,
+    bot,
+    Math.round(playerWeapon.damage * playerChar.damageMult),
+    playerWeapon.strikeRange + playerChar.rangeBonus
+  );
+  resolveStrikeImpact(state, bot, player, 14, STRIKE_RANGE);
 
   // Integrate Positions & Enforce Arena Bounds + Minimum Duelist Spacing
   const prevPx = player.x;

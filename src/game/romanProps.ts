@@ -28,6 +28,9 @@ const _color = new THREE.Color();
 export function buildRomanColosseumPopulation(
   scene: THREE.Scene,
   scutumMap: THREE.Texture,
+  contactShadowMap: THREE.Texture,
+  castShadowOvalMap: THREE.Texture,
+  sunShadowDir: { x: number; z: number },
   travertineMat: THREE.Material,
   warmStoneMat: THREE.Material,
   enableShadows: boolean
@@ -150,6 +153,10 @@ export function buildRomanColosseumPopulation(
 
   crowdBodyInst.instanceMatrix.needsUpdate = true;
   if (crowdBodyInst.instanceColor) crowdBodyInst.instanceColor.needsUpdate = true;
+  crowdBodyInst.castShadow = enableShadows;
+  crowdBodyInst.receiveShadow = enableShadows;
+  crowdHeadInst.castShadow = enableShadows;
+  crowdHeadInst.receiveShadow = enableShadows;
   crowdBodyInst.computeBoundingSphere();
   crowdHeadInst.computeBoundingSphere();
   if (cheerArmInst.instanceColor) cheerArmInst.instanceColor.needsUpdate = true;
@@ -375,6 +382,69 @@ export function buildRomanColosseumPopulation(
   });
 
   scene.add(legionGroup);
+
+  // Instanced grounded contact & directional cast shadows for all 20 legionaries & standard bearers
+  const legionContactGeo = trackG(new THREE.CircleGeometry(0.68, 16));
+  const legionContactMat = trackM(
+    new THREE.MeshBasicMaterial({
+      map: contactShadowMap,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    })
+  );
+  const legionContactInst = new THREE.InstancedMesh(
+    legionContactGeo,
+    legionContactMat,
+    legionPlacements.length
+  );
+
+  const legionCastGeo = trackG(new THREE.PlaneGeometry(2.35, 0.94));
+  const legionCastMat = trackM(
+    new THREE.MeshBasicMaterial({
+      map: castShadowOvalMap,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    })
+  );
+  const legionCastInst = new THREE.InstancedMesh(
+    legionCastGeo,
+    legionCastMat,
+    legionPlacements.length
+  );
+  const worldShadowAngle = Math.atan2(-sunShadowDir.z, sunShadowDir.x);
+
+  legionPlacements.forEach((pos, idx) => {
+    _dummy.rotation.order = 'XYZ';
+    _dummy.position.set(pos.x, 0.026, pos.z);
+    _dummy.rotation.set(-Math.PI / 2, 0, 0);
+    _dummy.scale.set(1, 1, 1);
+    _dummy.updateMatrix();
+    legionContactInst.setMatrixAt(idx, _dummy.matrix);
+
+    const reach = pos.role === 'standard' ? 1.15 : 0.92;
+    const stretch = pos.role === 'standard' ? 1.28 : 1.0;
+    _dummy.rotation.order = 'YXZ';
+    _dummy.position.set(
+      pos.x + sunShadowDir.x * reach,
+      0.012,
+      pos.z + sunShadowDir.z * reach
+    );
+    _dummy.rotation.set(-Math.PI / 2, worldShadowAngle, 0);
+    _dummy.scale.set(stretch, 1, 1);
+    _dummy.updateMatrix();
+    legionCastInst.setMatrixAt(idx, _dummy.matrix);
+  });
+  _dummy.rotation.order = 'XYZ';
+  legionContactInst.computeBoundingSphere();
+  legionCastInst.computeBoundingSphere();
+  scene.add(legionContactInst);
+  scene.add(legionCastInst);
 
   // ============================================================================
   // 3. ANCIENT ROME 80 AD CITY SKYLINE & CYPRESS TREES BEYOND THE ARCHES
