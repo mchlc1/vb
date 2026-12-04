@@ -197,6 +197,25 @@ export class SoundFX {
     });
   }
 
+  public countdownBeep(isGo = false) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = isGo ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(isGo ? 784 : 440, now);
+    if (isGo) {
+      osc.frequency.exponentialRampToValueAtTime(1046.5, now + 0.14);
+    }
+    gain.gain.setValueAtTime(isGo ? 0.2 : 0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (isGo ? 0.28 : 0.16));
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + (isGo ? 0.3 : 0.18));
+  }
+
   private playDistantGamelan(ctx: AudioContext, volume = 0.032) {
     // Slendro-inspired bronze metallophone overtones echoing from afar
     const slendro = [261.63, 293.66, 349.23, 392.0, 440.0, 523.25];

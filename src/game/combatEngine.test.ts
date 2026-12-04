@@ -305,4 +305,38 @@ test('Hard (Keras) and Brutal (Ganas) difficulties scale bot HP, damage, windup 
   assert.equal(parryTest.stats.perfectParries, 0);
 });
 
+test('Pre-duel countdown waits for cameraReady when waitForCamera is true and freezes combat until 3-2-1 finishes', () => {
+  const cvDuel = createInitialDuelState('playing', 'gladius', 'gladius', 'murmillo', 'colosseum', 'hard', 3, true);
+  assert.equal(cvDuel.waitingForCamera, true);
+  assert.equal(cvDuel.countdownTimer, 0);
+
+  // While camera is still loading, bot & player stay at start positions and elapsedTime stays 0
+  stepDuelSimulation(cvDuel, 0.05, { ...idleInputs, attackJustPressed: true, cameraReady: false });
+  assert.equal(cvDuel.waitingForCamera, true);
+  assert.equal(cvDuel.stats.elapsedTime, 0);
+  assert.equal(cvDuel.player.phase, 'IDLE');
+  assert.equal(cvDuel.bot.phase, 'IDLE');
+
+  // Once camera is ready, waitingForCamera ends and 3-second countdown begins
+  stepDuelSimulation(cvDuel, 0.05, { ...idleInputs, cameraReady: true });
+  assert.equal(cvDuel.waitingForCamera, false);
+  assert.equal(cvDuel.countdownTimer, 3.0);
+  assert.ok(cvDuel.events.some((e) => e.type === 'COUNTDOWN_TICK' && e.label === '3'));
+
+  // Step through 3 -> 2 -> 1 -> MULAI!
+  const ticks: string[] = [];
+  for (let i = 0; i < 65; i++) {
+    stepDuelSimulation(cvDuel, 0.05, { ...idleInputs, cameraReady: true });
+    for (const ev of cvDuel.events) {
+      if ((ev.type === 'COUNTDOWN_TICK' || ev.type === 'COUNTDOWN_GO') && ev.label) {
+        ticks.push(ev.label);
+      }
+    }
+  }
+  assert.deepEqual(ticks, ['2', '1', 'MULAI!']);
+  assert.equal(cvDuel.countdownTimer, 0);
+  assert.ok(cvDuel.stats.elapsedTime > 0);
+});
+
+
 

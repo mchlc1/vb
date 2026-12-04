@@ -15,6 +15,8 @@ export type CombatPhase =
 export type BotPolicy = 'RUSHER' | 'COUNTER' | 'FEINT';
 
 export type CombatEventType =
+  | 'COUNTDOWN_TICK'
+  | 'COUNTDOWN_GO'
   | 'PLAYER_SWING'
   | 'BOT_SWING'
   | 'BOT_TELEGRAPH'
@@ -170,6 +172,10 @@ export interface DuelState {
   screen: GameScreenState;
   location: LocationId;
   difficulty: DifficultyId;
+  waitingForCamera: boolean;
+  cameraWaitElapsed: number;
+  countdownTimer: number;
+  lastCountdownTick: number;
   player: FighterState;
   bot: FighterState;
   botAi: BotAiState;
@@ -186,6 +192,9 @@ export interface StepInputs {
   attackJustPressed: boolean;
   guardHeld: boolean;
   dashJustPressed: boolean;
+  realDt?: number;
+  cameraReady?: boolean;
+  cameraErrored?: boolean;
 }
 
 export const ARENA_HALF_WIDTH = 6.2;
@@ -243,7 +252,9 @@ export function createInitialDuelState(
   botWeapon: WeaponId = 'gladius',
   playerCharacter: CharacterId = 'murmillo',
   location: LocationId = 'colosseum',
-  difficulty: DifficultyId = 'normal'
+  difficulty: DifficultyId = 'normal',
+  countdownSeconds = 0,
+  waitForCamera = false
 ): DuelState {
   const majapahit = isMajapahitLocation(location);
   const resolvedBotWeapon: WeaponId =
@@ -259,6 +270,10 @@ export function createInitialDuelState(
     screen,
     location,
     difficulty,
+    waitingForCamera: waitForCamera,
+    cameraWaitElapsed: 0,
+    countdownTimer: waitForCamera ? 0 : Math.max(0, countdownSeconds),
+    lastCountdownTick: waitForCamera ? 0 : Math.ceil(Math.max(0, countdownSeconds)),
     player: createFighter('player', -2.3, playerWeapon, playerCharacter),
     bot: createFighter('bot', 2.3, resolvedBotWeapon, resolvedBotChar, diffSpec.botMaxHp),
     botAi: {
@@ -768,6 +783,53 @@ export function stepDuelSimulation(
         type: state.winner === 'player' ? 'VICTORY' : 'DEFEAT',
         x: 0,
         y: 1.5,
+      });
+    }
+    return;
+  }
+
+  // Handle Camera Warmup & Pre-Duel Countdown (uses bounded real-time dt so 3-2-1 matches wall clock)
+  const rawElapsed = inputs.realDt ?? rawDt;
+  const countdownDt = Number.isFinite(rawElapsed) && rawElapsed > 0 ? Math.min(rawElapsed, 0.5) : 0;
+  if (state.waitingForCamera) {
+    state.cameraWaitElapsed += countdownDt;
+    const ready =
+      Boolean(inputs.cameraReady) ||
+      Boolean(inputs.cameraErrored) ||
+      state.cameraWaitElapsed >= 12.0;
+    if (ready) {
+      state.waitingForCamera = false;
+      state.countdownTimer = 3.0;
+      state.lastCountdownTick = 3;
+      state.events.push({
+        type: 'COUNTDOWN_TICK',
+        label: '3',
+        x: 0,
+        y: 1.8,
+      });
+    }
+    return;
+  }
+
+  if (state.countdownTimer > 0) {
+    state.countdownTimer = Math.max(0, state.countdownTimer - countdownDt);
+    const ceilSec = Math.ceil(state.countdownTimer);
+    if (ceilSec > 0 && ceilSec < state.lastCountdownTick) {
+      state.lastCountdownTick = ceilSec;
+      state.events.push({
+        type: 'COUNTDOWN_TICK',
+        label: String(ceilSec),
+        x: 0,
+        y: 1.8,
+      });
+    } else if (state.countdownTimer <= 0) {
+      state.lastCountdownTick = 0;
+      state.events.push({
+        type: 'COUNTDOWN_GO',
+        label: 'MULAI!',
+        x: 0,
+        y: 1.8,
+        heavy: true,
       });
     }
     return;

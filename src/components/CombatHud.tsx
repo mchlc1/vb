@@ -11,6 +11,8 @@ import { WeaponIcon } from './WeaponIcon';
 export interface HudSnapshot {
   location: LocationId;
   difficulty: DifficultyId;
+  waitingForCamera: boolean;
+  countdownTimer: number;
   playerCharacter: CharacterId;
   playerWeapon: WeaponId;
   playerHp: number;
@@ -314,6 +316,41 @@ export const CombatHud: React.FC<CombatHudProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Pre-Duel Camera Warmup & 3-2-1 Countdown */}
+      {(hud.waitingForCamera || hud.countdownTimer > 0) && (
+        <div
+          data-testid="duel-countdown-overlay"
+          className="fixed top-28 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 pointer-events-none"
+        >
+          {hud.waitingForCamera ? (
+            <div className="bg-[#0a101f]/92 border border-cyan-400/60 rounded-md px-5 py-3 text-center">
+              <div className="font-display text-lg md:text-xl font-bold tracking-wider text-cyan-300">
+                MENYIAPKAN KAMERA...
+              </div>
+              <div className="text-xs font-mono-num text-amber-200/90 mt-1">
+                {visionStatus.statusText}
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center text-center">
+              <div
+                data-testid="countdown-number"
+                className="font-display text-6xl md:text-7xl font-bold text-amber-300 leading-none drop-shadow-[0_4px_12px_rgba(0,0,0,0.92)]"
+              >
+                {Math.max(1, Math.ceil(hud.countdownTimer))}
+              </div>
+              <div className="mt-1.5 bg-[#0a101f]/88 border border-amber-500/45 rounded px-3 py-1 text-[11px] font-mono-num text-amber-100 tracking-wider">
+                {visionEnabled && visionStatus.statusTone !== 'error'
+                  ? 'KAMERA SIAP · POSISIKAN TUBUH & LENGAN'
+                  : visionEnabled
+                  ? 'KAMERA TIDAK TERSEDIA · GUNAKAN KEYBOARD'
+                  : 'SIAPKAN SENJATA · PERTARUNGAN DIMULAI'}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Transient Combat Callouts */}
       <div className="fixed top-28 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 pointer-events-none">

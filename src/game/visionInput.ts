@@ -10,6 +10,7 @@ import {
 
 export interface VisionStateSnapshot {
   active: boolean;
+  modelsReady: boolean;
   statusText: string;
   moveLabel: string;
   statusTone: 'neutral' | 'ready' | 'attack' | 'guard' | 'error';
@@ -114,6 +115,7 @@ export class VisionController {
 
   private state: VisionStateSnapshot = {
     active: false,
+    modelsReady: false,
     statusText: 'Camera standby',
     moveLabel: 'Diam',
     statusTone: 'neutral',
@@ -227,11 +229,14 @@ export class VisionController {
     this.videoEl = video;
     this.canvasEl = overlayCanvas;
 
-    onUpdate({
+    this.state = {
       ...this.state,
-      statusText: 'Loading vision models...',
+      active: false,
+      modelsReady: false,
+      statusText: 'Memuat kamera & model pose...',
       statusTone: 'neutral',
-    });
+    };
+    onUpdate(this.state);
 
     try {
       await Promise.all([
@@ -291,6 +296,7 @@ export class VisionController {
           this.state = {
             ...this.state,
             active: true,
+            modelsReady: true,
             isFist: false,
             isOpenPalm: false,
             statusText: this.state.isShieldRaised
@@ -347,6 +353,7 @@ export class VisionController {
         this.state = {
           ...this.state,
           active: true,
+          modelsReady: true,
           isFist,
           isOpenPalm,
           isShieldRaised: gesture.isShieldRaised,
@@ -366,6 +373,14 @@ export class VisionController {
       });
 
       this.pose.onResults((res) => {
+        if (!this.state.modelsReady) {
+          this.state = {
+            ...this.state,
+            active: true,
+            modelsReady: true,
+          };
+          onUpdate(this.state);
+        }
         const lm = res.poseLandmarks;
         if (!lm || !lm[11] || !lm[12]) return;
 
@@ -514,6 +529,7 @@ export class VisionController {
     } catch {
       this.state = {
         active: false,
+        modelsReady: false,
         statusText: 'Webcam unavailable · Use Keyboard',
         moveLabel: 'Diam',
         statusTone: 'error',
@@ -561,5 +577,15 @@ export class VisionController {
     this.latestHandLandmarks = null;
     this.calibrationWidths = [];
     this.baselineShoulderWidth = 0;
+    this.state = {
+      ...this.state,
+      active: false,
+      modelsReady: false,
+      tiltMoveDir: 0,
+      isFist: false,
+      isOpenPalm: false,
+      isShieldRaised: false,
+      armTarget: { ...DEFAULT_ARM_TARGET },
+    };
   }
 }

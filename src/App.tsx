@@ -43,6 +43,8 @@ function buildHudSnapshot(state: DuelState): HudSnapshot {
   return {
     location: state.location,
     difficulty: state.difficulty,
+    waitingForCamera: state.waitingForCamera,
+    countdownTimer: state.countdownTimer,
     playerCharacter: state.player.character,
     playerWeapon: state.player.weapon,
     playerHp: state.player.hp,
@@ -105,6 +107,7 @@ export default function App() {
   const [callouts, setCallouts] = useState<CalloutItem[]>([]);
   const [visionStatus, setVisionStatus] = useState<VisionStateSnapshot>({
     active: false,
+    modelsReady: false,
     statusText: 'Camera standby',
     moveLabel: 'Diam',
     statusTone: 'neutral',
@@ -225,9 +228,14 @@ export default function App() {
       'gladius',
       selectedCharacterRef.current,
       selectedLocationRef.current,
-      selectedDifficultyRef.current
+      selectedDifficultyRef.current,
+      3,
+      visionEnabledRef.current
     );
     duelRef.current = fresh;
+    if (!visionEnabledRef.current) {
+      sfxRef.current.countdownBeep(false);
+    }
     setHud(buildHudSnapshot(fresh));
     setCallouts([]);
     setShowAudit(false);
@@ -302,7 +310,7 @@ export default function App() {
     const handle = mountArenaScene(
       container,
       () => duelRef.current,
-      (dt) => {
+      (dt, rawDt) => {
         const state = duelRef.current;
         if (state.screen !== 'playing') return;
 
@@ -332,6 +340,8 @@ export default function App() {
 
         const prevPlayerHp = state.player.hp;
         const prevBotHp = state.bot.hp;
+        const prevWaitingCam = state.waitingForCamera;
+        const prevCountdownCeil = Math.ceil(state.countdownTimer);
         const prevScreen = state.screen;
 
         stepDuelSimulation(state, dt, {
@@ -339,6 +349,9 @@ export default function App() {
           attackJustPressed,
           guardHeld,
           dashJustPressed,
+          realDt: rawDt,
+          cameraReady: !visionEnabledRef.current || Boolean(cvSnap && cvSnap.modelsReady),
+          cameraErrored: Boolean(cvSnap && cvSnap.statusTone === 'error'),
         });
 
         // Distant gamelan, forest wildlife & realistic footsteps in Majapahit
@@ -351,6 +364,13 @@ export default function App() {
         // Process synchronized combat audio, particles, and callouts
         for (const ev of state.events) {
           switch (ev.type) {
+            case 'COUNTDOWN_TICK':
+              sfxRef.current.countdownBeep(false);
+              break;
+            case 'COUNTDOWN_GO':
+              sfxRef.current.countdownBeep(true);
+              if (ev.label) pushCallout(ev.label, 'amber');
+              break;
             case 'PLAYER_SWING':
               sfxRef.current.swing(false);
               break;
@@ -409,10 +429,13 @@ export default function App() {
           syncBodyState('gameover');
         }
 
-        // Throttle React HUD updates (~15Hz) or flush immediately on HP changes
+        // Throttle React HUD updates (~15Hz) or flush immediately on HP/countdown changes
         const now = performance.now();
         const hpChanged = state.player.hp !== prevPlayerHp || state.bot.hp !== prevBotHp;
-        if (hpChanged || now - lastHudSyncRef.current >= 66) {
+        const countdownChanged =
+          state.waitingForCamera !== prevWaitingCam ||
+          Math.ceil(state.countdownTimer) !== prevCountdownCeil;
+        if (hpChanged || countdownChanged || now - lastHudSyncRef.current >= 66) {
           lastHudSyncRef.current = now;
           setHud(buildHudSnapshot(state));
         }

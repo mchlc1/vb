@@ -60,7 +60,7 @@ function detectSoftwareGl(): boolean {
 export function mountArenaScene(
   container: HTMLElement,
   getState: () => DuelState,
-  onStep: (dt: number) => void,
+  onStep: (dt: number, rawDt: number) => void,
   getArmOverride?: () => ArmTrackingTarget | undefined
 ): ArenaSceneHandle {
   const isSoftwareGl = detectSoftwareGl();
@@ -883,12 +883,12 @@ export function mountArenaScene(
   function tick() {
     if (disposed) return;
     const nowMs = performance.now();
-    const rawDt = (nowMs - lastTickMs) / 1000;
+    const rawDt = Math.max(0, (nowMs - lastTickMs) / 1000);
     lastTickMs = nowMs;
-    const dt = Math.min(Math.max(rawDt, 0), 0.05);
+    const dt = Math.min(rawDt, 0.05);
     const elapsed = (nowMs - startTickMs) / 1000;
 
-    onStep(dt);
+    onStep(dt, rawDt);
     const state = getState();
     const armOverride = getArmOverride?.();
 
