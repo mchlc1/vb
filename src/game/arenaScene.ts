@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createGladiatorRig, type FighterRig } from './fighterRig';
+import { getLocationSpec, type LocationId } from './locations';
+import { buildMajapahitWorlds } from './majapahitWorld';
 import { createProceduralTextures } from './materials';
 import { buildRomanColosseumPopulation } from './romanProps';
 import { type DuelState } from './combatEngine';
@@ -203,6 +205,9 @@ export function mountArenaScene(
     })
   );
 
+  const romanGroup = new THREE.Group();
+  scene.add(romanGroup);
+
   // 1. Extended Ancient Rome Earth Ground Plane (prevents floating void)
   const outerEarth = new THREE.Mesh(
     trackG(new THREE.CircleGeometry(85, 48)),
@@ -217,7 +222,7 @@ export function mountArenaScene(
   outerEarth.rotation.x = -Math.PI / 2;
   outerEarth.position.y = -0.18;
   outerEarth.receiveShadow = !isSoftwareGl;
-  scene.add(outerEarth);
+  romanGroup.add(outerEarth);
 
   // 2. Compacted Gladiator Harena Sand Floor (top surface y = 0)
   const sandFloorMat = trackM(
@@ -233,7 +238,7 @@ export function mountArenaScene(
   const sandFloor = new THREE.Mesh(trackG(new THREE.CylinderGeometry(11.6, 11.7, 0.24, 56)), sandFloorMat);
   sandFloor.position.y = -0.12;
   sandFloor.receiveShadow = !isSoftwareGl;
-  scene.add(sandFloor);
+  romanGroup.add(sandFloor);
 
   // Carved Stone Arena Curb Ring around the sand pit
   const curbRing = new THREE.Mesh(trackG(new THREE.TorusGeometry(11.55, 0.22, 10, 56)), warmStoneMat);
@@ -241,7 +246,7 @@ export function mountArenaScene(
   curbRing.position.y = 0.04;
   curbRing.castShadow = !isSoftwareGl;
   curbRing.receiveShadow = !isSoftwareGl;
-  scene.add(curbRing);
+  romanGroup.add(curbRing);
 
   // 3. Podium Wall & Three Vaulted Underground / Vomitoria Entrances
   const ARC_START = Math.PI * 0.3;
@@ -306,8 +311,8 @@ export function mountArenaScene(
   podiumInst.computeBoundingSphere();
   podiumShadowInst.count = podiumCount;
   podiumShadowInst.computeBoundingSphere();
-  scene.add(podiumInst);
-  scene.add(podiumShadowInst);
+  romanGroup.add(podiumInst);
+  romanGroup.add(podiumShadowInst);
 
   // Construct 3 Vaulted Stone Entrances (Jambs, Arch Voussoir, Recessed Tunnel & Portcullis Bars)
   const jambGeo = trackG(new THREE.BoxGeometry(0.48, 2.3, 1.15));
@@ -391,7 +396,7 @@ export function mountArenaScene(
       portalGroup.add(bar);
     }
 
-    scene.add(portalGroup);
+    romanGroup.add(portalGroup);
   });
 
   // 4. Four Enormous Concentric Stone Seating Terraces (Cavea)
@@ -422,7 +427,7 @@ export function mountArenaScene(
     }
   }
   seatInst.computeBoundingSphere();
-  scene.add(seatInst);
+  romanGroup.add(seatInst);
 
   // 5. Monumental 3-Tier Flavian Colosseum Arcaded Facade + Attic Story + Velarium Masts
   const BAY_COUNT = 18;
@@ -508,10 +513,10 @@ export function mountArenaScene(
   colInst.computeBoundingSphere();
   colShadowInst.computeBoundingSphere();
   mastInst.computeBoundingSphere();
-  scene.add(pierInst);
-  scene.add(colInst);
-  scene.add(colShadowInst);
-  scene.add(mastInst);
+  romanGroup.add(pierInst);
+  romanGroup.add(colInst);
+  romanGroup.add(colShadowInst);
+  romanGroup.add(mastInst);
 
   let aIdx = 0;
   for (let tier = 0; tier < 2; tier++) {
@@ -537,8 +542,8 @@ export function mountArenaScene(
   }
   archInst.computeBoundingSphere();
   atticInst.computeBoundingSphere();
-  scene.add(archInst);
-  scene.add(atticInst);
+  romanGroup.add(archInst);
+  romanGroup.add(atticInst);
 
   // Horizontal Entablature Cornice Rings across all 3 Colosseum levels + deep underside shadow bands
   const corniceGeo = trackG(
@@ -586,16 +591,18 @@ export function mountArenaScene(
     cornice.position.y = cy;
     cornice.castShadow = !isSoftwareGl;
     cornice.receiveShadow = !isSoftwareGl;
-    scene.add(cornice);
+    romanGroup.add(cornice);
 
     const underShadowBand = new THREE.Mesh(corniceUnderGeo, corniceUnderMat);
     underShadowBand.position.y = cy - 0.34;
-    scene.add(underShadowBand);
+    romanGroup.add(underShadowBand);
   }
 
   // 6. Populate 80 AD Spectator Crowd (~720 cheering citizens), Roman Legionaries, Centurions, Aquila Bearers & City Skyline
+  const romanPopGroup = new THREE.Group();
+  romanGroup.add(romanPopGroup);
   const population = buildRomanColosseumPopulation(
-    scene,
+    romanPopGroup as unknown as THREE.Scene,
     textures.scutumMap,
     textures.contactShadowMap,
     textures.castShadowOvalMap,
@@ -605,22 +612,29 @@ export function mountArenaScene(
     !isSoftwareGl
   );
 
-  // 7. Arena Duelists: Murmillo (Blue-Plumed Player) vs Secutor (Crimson Enemy)
+  // 6b. Build 14th-15th Century Majapahit Java Worlds (Kotaraja & Desa Sawah)
+  const majapahitWorlds = buildMajapahitWorlds(scene, textures, sunShadowDir, !isSoftwareGl);
+
+  // 7. Arena Duelists / Javanese Warriors
   const playerRig: FighterRig = createGladiatorRig(
-    0x1e3a8a, // Sapphire-blue Roman subligaculum
-    0x2563eb, // Blue horsehair helmet crest
+    0x1e3a8a,
+    0x2563eb,
     textures.armorWeaveBump,
     textures.scutumMap,
+    textures.jarikMap,
+    textures.tamengMap,
     textures.contactShadowMap,
     textures.castShadowOvalMap,
     sunShadowDir,
     !isSoftwareGl
   );
   const botRig: FighterRig = createGladiatorRig(
-    0x7f1d1d, // Imperial crimson subligaculum
-    0xdc2626, // Crimson horsehair helmet crest
+    0x7f1d1d,
+    0xdc2626,
     textures.armorWeaveBump,
     textures.scutumMap,
+    textures.jarikMap,
+    textures.tamengMap,
     textures.contactShadowMap,
     textures.castShadowOvalMap,
     sunShadowDir,
@@ -839,6 +853,33 @@ export function mountArenaScene(
     }
   }
 
+  let activeSceneLocation: LocationId | null = null;
+
+  const applyLocationEnvironment = (locId: LocationId) => {
+    activeSceneLocation = locId;
+    const spec = getLocationSpec(locId);
+
+    romanGroup.visible = locId === 'colosseum';
+    majapahitWorlds.kotarajaGroup.visible = locId === 'majapahit_kotaraja';
+    majapahitWorlds.desaGroup.visible = locId === 'majapahit_desa';
+
+    portalGlowLeft.visible = locId === 'colosseum';
+    portalGlowRight.visible = locId === 'colosseum';
+
+    (scene.background as THREE.Color).setHex(spec.skyHex);
+    if (scene.fog instanceof THREE.FogExp2) {
+      scene.fog.color.setHex(spec.skyHex);
+      scene.fog.density = spec.fogDensity;
+    }
+
+    sunLight.color.setHex(spec.sunHex);
+    sunLight.intensity = spec.sunIntensity;
+    hemiLight.color.setHex(spec.hemiSkyHex);
+    hemiLight.groundColor.setHex(spec.hemiGroundHex);
+    hemiLight.intensity = spec.hemiIntensity;
+    dustMat.color.setHex(locId === 'majapahit_desa' ? 0xdde5b6 : 0xffe4b5);
+  };
+
   function tick() {
     if (disposed) return;
     const nowMs = performance.now();
@@ -851,10 +892,18 @@ export function mountArenaScene(
     const state = getState();
     const armOverride = getArmOverride?.();
 
-    // Update gladiators & cheering Colosseum crowd
+    if (state.location !== activeSceneLocation) {
+      applyLocationEnvironment(state.location);
+    }
+
+    // Update fighters & active historical world
     playerRig.updatePose(state.player, dt, elapsed, 1, armOverride);
     botRig.updatePose(state.bot, dt, elapsed, -1);
-    population.update(elapsed);
+    if (state.location === 'colosseum') {
+      population.update(elapsed);
+    } else {
+      majapahitWorlds.update(elapsed, state.location);
+    }
 
     // Update dust & combat sparks
     updateVfx(dt, elapsed);
@@ -914,6 +963,7 @@ export function mountArenaScene(
       playerRig.dispose();
       botRig.dispose();
       population.dispose();
+      majapahitWorlds.dispose();
       textures.dispose();
       envRT.dispose();
       trackedGeos.forEach((g) => g.dispose());

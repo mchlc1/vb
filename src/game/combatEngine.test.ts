@@ -7,6 +7,7 @@ import {
   clampDeltaTime,
   createInitialDuelState,
   setPlayerCharacter,
+  setPlayerLocation,
   setPlayerWeapon,
   stepDuelSimulation,
   type StepInputs,
@@ -218,3 +219,50 @@ test('Character specialties apply Murmillo 120 HP & wider parry, Hoplomachus +22
   stepDuelSimulation(titleState, 0.05, idleInputs);
   assert.ok(titleState.player.stamina > 40 + 26 * 0.05, 'Thraex should regenerate stamina faster than baseline');
 });
+
+test('setPlayerLocation switches era rosters cleanly and supports Javanese Keris, Golok, and Tombak combat', () => {
+  const state = createInitialDuelState('title');
+  assert.equal(state.location, 'colosseum');
+  assert.equal(state.player.character, 'murmillo');
+
+  // Switch from Rome to Kotaraja Majapahit
+  const kotarajaResult = setPlayerLocation(state, 'majapahit_kotaraja');
+  assert.equal(kotarajaResult.changedEra, true);
+  assert.equal(state.location, 'majapahit_kotaraja');
+  assert.equal(state.player.character, 'jawa_pengembara');
+  assert.equal(state.player.weapon, 'keris');
+  assert.equal(state.player.maxHp, GLADIATOR_CHARACTERS.jawa_pengembara.maxHp);
+
+  // Switch within Majapahit (Kotaraja -> Desa & Sawah) preserves chosen Javanese character & weapon
+  assert.equal(setPlayerCharacter(state, 'jawa_pandai', true), true);
+  assert.equal(state.player.weapon, 'golok');
+  const desaResult = setPlayerLocation(state, 'majapahit_desa');
+  assert.equal(desaResult.changedEra, false);
+  assert.equal(state.location, 'majapahit_desa');
+  assert.equal(state.player.character, 'jawa_pandai');
+  assert.equal(state.player.weapon, 'golok');
+
+  // Tombak thrust hits from 3.1m where Keris whiffs
+  const kerisState = createInitialDuelState('playing', 'keris', 'golok', 'jawa_pengembara', 'majapahit_desa');
+  kerisState.player.x = -1.55;
+  kerisState.bot.x = 1.55; // 3.1m apart
+  stepDuelSimulation(kerisState, 0.016, { ...idleInputs, attackJustPressed: true });
+  let sawKerisWhiff = false;
+  for (let i = 0; i < 4; i++) {
+    stepDuelSimulation(kerisState, 0.04, idleInputs);
+    if (kerisState.events.some((e) => e.type === 'WHIFF')) sawKerisWhiff = true;
+  }
+  assert.equal(kerisState.bot.hp, 100);
+  assert.ok(sawKerisWhiff);
+
+  const tombakState = createInitialDuelState('playing', 'tombak', 'pedang', 'jawa_prajurit', 'majapahit_kotaraja');
+  tombakState.player.x = -1.55;
+  tombakState.bot.x = 1.55; // 3.1m apart (within 3.22 + 0.12 = 3.34m reach)
+  stepDuelSimulation(tombakState, 0.016, { ...idleInputs, attackJustPressed: true });
+  for (let i = 0; i < 5; i++) stepDuelSimulation(tombakState, 0.045, idleInputs);
+  assert.equal(
+    tombakState.bot.hp,
+    100 - Math.round(GLADIATOR_WEAPONS.tombak.damage * GLADIATOR_CHARACTERS.jawa_prajurit.damageMult)
+  );
+});
+

@@ -1,4 +1,5 @@
 import { getCharacterSpec, type CharacterId } from './characters';
+import { isMajapahitLocation, type LocationId } from './locations';
 import { getWeaponSpec, type WeaponId } from './weapons';
 
 export type GameScreenState = 'title' | 'playing' | 'paused' | 'gameover';
@@ -79,6 +80,7 @@ export interface BotAiState {
 
 export interface DuelState {
   screen: GameScreenState;
+  location: LocationId;
   player: FighterState;
   bot: FighterState;
   botAi: BotAiState;
@@ -149,12 +151,23 @@ export function createInitialDuelState(
   screen: GameScreenState = 'title',
   playerWeapon: WeaponId = 'gladius',
   botWeapon: WeaponId = 'gladius',
-  playerCharacter: CharacterId = 'murmillo'
+  playerCharacter: CharacterId = 'murmillo',
+  location: LocationId = 'colosseum'
 ): DuelState {
+  const majapahit = isMajapahitLocation(location);
+  const resolvedBotWeapon: WeaponId =
+    majapahit && (botWeapon === 'gladius' || botWeapon === 'sica' || botWeapon === 'trident' || botWeapon === 'hasta')
+      ? location === 'majapahit_desa'
+        ? 'golok'
+        : 'pedang'
+      : botWeapon;
+  const resolvedBotChar: CharacterId = majapahit ? 'jawa_prajurit' : 'murmillo';
+
   return {
     screen,
+    location,
     player: createFighter('player', -2.3, playerWeapon, playerCharacter),
-    bot: createFighter('bot', 2.3, botWeapon, 'murmillo'),
+    bot: createFighter('bot', 2.3, resolvedBotWeapon, resolvedBotChar),
     botAi: {
       policy: 'RUSHER',
       decisionTimer: 0.45,
@@ -208,6 +221,45 @@ export function setPlayerCharacter(
     state.player.weapon = spec.defaultWeapon;
   }
   return true;
+}
+
+export function setPlayerLocation(
+  state: DuelState,
+  nextLocation: LocationId
+): { changedEra: boolean; character: CharacterId; weapon: WeaponId } {
+  const prevMajapahit = isMajapahitLocation(state.location);
+  const nextMajapahit = isMajapahitLocation(nextLocation);
+  const changedEra = prevMajapahit !== nextMajapahit;
+  state.location = nextLocation;
+
+  if (changedEra) {
+    const defaultChar: CharacterId = nextMajapahit ? 'jawa_pengembara' : 'murmillo';
+    const spec = getCharacterSpec(defaultChar);
+    state.player.character = defaultChar;
+    state.player.maxHp = spec.maxHp;
+    state.player.weapon = spec.defaultWeapon;
+    if (state.screen === 'title') {
+      state.player.hp = spec.maxHp;
+      state.player.ghostHp = spec.maxHp;
+    } else {
+      state.player.hp = Math.min(state.player.hp, spec.maxHp);
+      state.player.ghostHp = Math.min(state.player.ghostHp, spec.maxHp);
+    }
+    state.bot.character = nextMajapahit ? 'jawa_prajurit' : 'murmillo';
+    state.bot.weapon = nextMajapahit
+      ? nextLocation === 'majapahit_desa'
+        ? 'golok'
+        : 'pedang'
+      : 'gladius';
+  } else if (nextMajapahit) {
+    state.bot.weapon = nextLocation === 'majapahit_desa' ? 'golok' : 'pedang';
+  }
+
+  return {
+    changedEra,
+    character: state.player.character,
+    weapon: state.player.weapon,
+  };
 }
 
 export function clampDeltaTime(rawDt: number): number {
@@ -324,10 +376,11 @@ function resolveStrikeImpact(
       return;
     }
 
-    // Standard Block
+    // Standard Block (more physically taxing in gritty Majapahit combat)
     const chipDamage = Math.max(1, Math.round(3 * (defenderChar?.blockDamageScale ?? 1)));
+    const blockStaminaCost = isMajapahitLocation(state.location) ? 20 : 16;
     defender.hp = Math.max(0, defender.hp - chipDamage);
-    defender.stamina = Math.max(0, defender.stamina - 16);
+    defender.stamina = Math.max(0, defender.stamina - blockStaminaCost);
     defender.hitFlashTimer = 0.04;
     defender.vx = defender.id === 'player' ? -3.0 : 3.0;
     attacker.vx = attacker.id === 'player' ? -1.8 : 1.8;
@@ -531,14 +584,16 @@ export function stepDuelSimulation(
   player.dashCooldown = Math.max(0, player.dashCooldown - dt);
   player.attackBufferTimer = Math.max(0, player.attackBufferTimer - dt);
 
+  const staminaEraMult = isMajapahitLocation(state.location) ? 0.88 : 1.0;
+
   if (player.phase === 'IDLE' && !player.isGuarding) {
     player.stamina = Math.min(
       player.maxStamina,
-      player.stamina + 26 * playerChar.staminaRegenMult * dt
+      player.stamina + 26 * playerChar.staminaRegenMult * staminaEraMult * dt
     );
   }
   if (bot.phase === 'IDLE' && !bot.isGuarding) {
-    bot.stamina = Math.min(bot.maxStamina, bot.stamina + 22 * dt);
+    bot.stamina = Math.min(bot.maxStamina, bot.stamina + 22 * staminaEraMult * dt);
   }
 
   // Input buffering for Player attack

@@ -1,13 +1,19 @@
+import { type LocationId } from './locations';
+
 export class SoundFX {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private ambientTimer = 0;
+  private gamelanStep = 0;
   public muted = false;
 
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
     }
@@ -39,7 +45,6 @@ export class SoundFX {
     if (!ctx || !this.noiseBuffer) return;
     const now = ctx.currentTime;
 
-    // Air whoosh via filtered noise
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const filter = ctx.createBiquadFilter();
@@ -103,7 +108,6 @@ export class SoundFX {
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    // Sub impact thud
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sawtooth';
@@ -116,7 +120,6 @@ export class SoundFX {
     osc.start(now);
     osc.stop(now + 0.22);
 
-    // Crisp transient crack
     if (this.noiseBuffer) {
       const src = ctx.createBufferSource();
       src.buffer = this.noiseBuffer;
@@ -132,6 +135,29 @@ export class SoundFX {
       src.start(now);
       src.stop(now + 0.07);
     }
+  }
+
+  public footstep(muddy = false) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = this.jitter(muddy ? 360 : 520, 0.12);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.004, now);
+    gain.gain.linearRampToValueAtTime(muddy ? 0.055 : 0.04, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + 0.1);
   }
 
   public dash() {
@@ -169,5 +195,85 @@ export class SoundFX {
       osc.start(t);
       osc.stop(t + 0.38);
     });
+  }
+
+  private playDistantGamelan(ctx: AudioContext, volume = 0.032) {
+    // Slendro-inspired bronze metallophone overtones echoing from afar
+    const slendro = [261.63, 293.66, 349.23, 392.0, 440.0, 523.25];
+    const base = slendro[(this.gamelanStep * 3 + 1) % slendro.length];
+    this.gamelanStep++;
+    const now = ctx.currentTime;
+
+    [1, 2.02].forEach((mult, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(base * mult, now);
+      gain.gain.setValueAtTime(idx === 0 ? volume : volume * 0.35, now);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + (idx === 0 ? 1.45 : 0.7));
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 1.5);
+    });
+  }
+
+  private playForestBird(ctx: AudioContext) {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const fStart = this.jitter(2100, 0.16);
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(fStart, now);
+    osc.frequency.exponentialRampToValueAtTime(fStart * 1.32, now + 0.06);
+    osc.frequency.exponentialRampToValueAtTime(fStart * 0.92, now + 0.13);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.018, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0004, now + 0.15);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  private playMarketWoodClack(ctx: AudioContext) {
+    if (!this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = this.jitter(780, 0.2);
+    bp.Q.value = 3.2;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.018, now);
+    gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.07);
+    src.connect(bp);
+    bp.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + 0.08);
+  }
+
+  public tickAmbient(location: LocationId, isPlaying: boolean, dt: number) {
+    if (this.muted || !isPlaying || location === 'colosseum') {
+      this.ambientTimer = 0.6;
+      return;
+    }
+    if (!this.ctx || this.ctx.state !== 'running') return;
+
+    this.ambientTimer -= dt;
+    if (this.ambientTimer > 0) return;
+
+    if (location === 'majapahit_kotaraja') {
+      this.ambientTimer = 1.35 + Math.random() * 0.9;
+      this.playDistantGamelan(this.ctx, 0.032);
+      if (Math.random() < 0.35) this.playMarketWoodClack(this.ctx);
+    } else if (location === 'majapahit_desa') {
+      this.ambientTimer = 1.15 + Math.random() * 0.85;
+      if (Math.random() < 0.55) this.playForestBird(this.ctx);
+      if (Math.random() < 0.45) this.playMarketWoodClack(this.ctx);
+      if (Math.random() < 0.35) this.playDistantGamelan(this.ctx, 0.018);
+    }
   }
 }

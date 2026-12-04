@@ -1,10 +1,18 @@
 import React from 'react';
-import { CHARACTER_LIST, getCharacterSpec, type CharacterId } from '../game/characters';
-import { WEAPON_LIST, getWeaponSpec, type WeaponId } from '../game/weapons';
+import {
+  getCharactersForLocation,
+  getCharacterSpec,
+  type CharacterId,
+} from '../game/characters';
+import { getLocationSpec, LOCATION_LIST, type LocationId } from '../game/locations';
+import { getWeaponsForLocation, getWeaponSpec, type WeaponId } from '../game/weapons';
 import { CharacterIcon } from './CharacterIcon';
+import { LocationIcon } from './LocationIcon';
 import { WeaponIcon } from './WeaponIcon';
 
 interface TitleOverlayProps {
+  selectedLocation: LocationId;
+  onSelectLocation: (location: LocationId) => void;
   selectedCharacter: CharacterId;
   onSelectCharacter: (character: CharacterId) => void;
   selectedWeapon: WeaponId;
@@ -16,6 +24,8 @@ interface TitleOverlayProps {
 }
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
+  selectedLocation,
+  onSelectLocation,
   selectedCharacter,
   onSelectCharacter,
   selectedWeapon,
@@ -25,62 +35,95 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onStart,
   onOpenAudit,
 }) => {
+  const activeLoc = getLocationSpec(selectedLocation);
+  const characters = getCharactersForLocation(selectedLocation);
+  const weapons = getWeaponsForLocation(selectedLocation);
   const activeChar = getCharacterSpec(selectedCharacter);
   const activeWeapon = getWeaponSpec(selectedWeapon);
   const effectiveDamage = Math.round(activeWeapon.damage * activeChar.damageMult);
   const effectiveRange = (activeWeapon.strikeRange + activeChar.rangeBonus).toFixed(2);
   const speedPct = Math.round(activeChar.moveSpeedMult * 100);
+  const isMajapahit = activeLoc.era === 'majapahit';
 
   return (
-    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-4 md:p-8 bg-gradient-to-r from-[#140d07]/92 via-[#140d07]/54 to-transparent">
-      {/* Asymmetric Left-Third Composition over Wide-Angle 80 AD Colosseum */}
-      <div className="my-auto max-w-md pointer-events-auto overflow-y-auto max-h-[86vh] pr-1">
-        <div className="mb-3 flex items-center gap-3">
-          <svg
-            viewBox="0 0 48 48"
-            className="w-10 h-10 shrink-0"
-            aria-hidden="true"
-          >
+    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-4 md:p-7 bg-gradient-to-r from-[#140d07]/92 via-[#140d07]/54 to-transparent">
+      {/* Asymmetric Left-Third Composition over Active 3D World */}
+      <div className="my-auto max-w-md pointer-events-auto overflow-y-auto max-h-[88vh] pr-1">
+        <div className="mb-2.5 flex items-center gap-3">
+          <svg viewBox="0 0 48 48" className="w-10 h-10 shrink-0" aria-hidden="true">
             <polygon
               points="24,2 44,14 44,34 24,46 4,34 4,14"
               fill="#24160b"
               stroke="#f59e0b"
               strokeWidth="2.2"
             />
-            <path
-              d="M24 9 L28 28 L24 37 L20 28 Z"
-              fill="#fbbf24"
-            />
-            <path
-              d="M15 27 L33 27"
-              stroke="#e11d48"
-              strokeWidth="2.6"
-              strokeLinecap="round"
-            />
+            <path d="M24 9 L28 28 L24 37 L20 28 Z" fill="#fbbf24" />
+            <path d="M15 27 L33 27" stroke="#e11d48" strokeWidth="2.6" strokeLinecap="round" />
           </svg>
           <div>
             <h1 className="font-display text-3xl md:text-4xl font-bold tracking-tight text-amber-50 leading-none">
               AETHER BLADE
             </h1>
             <p className="text-[11px] font-mono-num tracking-widest text-amber-400 mt-1">
-              ROME 80 AD · COLOSSEUM ARENA
+              {activeLoc.eraLabel}
             </p>
           </div>
         </div>
 
-        {/* Step 1: Historical Gladiator Class Selection */}
-        <div className="mb-3 max-w-sm">
-          <div className="flex items-baseline justify-between mb-1.5">
+        {/* Step 0: Pindah Tempat (Location / Historical World Switcher) */}
+        <div className="mb-2.5 max-w-[396px]">
+          <div className="flex items-baseline justify-between mb-1">
             <span className="text-[11px] font-mono-num uppercase tracking-wider text-amber-300 font-semibold">
-              Pilih Gladiator (Keahlian)
+              Pindah Tempat [L]
+            </span>
+            <span className="text-[10px] font-mono-num text-amber-200/80 truncate ml-2">
+              {activeLoc.shortName}
+            </span>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Pindah tempat">
+            {LOCATION_LIST.map((loc) => {
+              const isSelected = loc.id === selectedLocation;
+              return (
+                <button
+                  key={loc.id}
+                  type="button"
+                  data-location={loc.id}
+                  aria-pressed={isSelected}
+                  onClick={() => onSelectLocation(loc.id)}
+                  className={`flex flex-col items-start px-2 py-1.5 rounded-md border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                    isSelected
+                      ? 'bg-[#2a190a]/95 border-amber-400 text-amber-50'
+                      : 'bg-[#170f08]/90 border-amber-900/65 text-amber-200/85 hover:border-amber-500/75 hover:text-amber-50'
+                  }`}
+                >
+                  <div className="flex items-center gap-1 min-w-0 w-full">
+                    <LocationIcon location={loc.id} className="w-3.5 h-3.5 shrink-0" />
+                    <span className="font-display text-[11px] font-bold truncate">
+                      {loc.shortName}
+                    </span>
+                  </div>
+                  <span className="text-[9px] text-amber-200/70 truncate w-full mt-0.5">
+                    {loc.era === 'rome' ? 'Roma 80 M' : 'Majapahit'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Step 1: Character Selection (Roman Gladiators or 14th-15th C. Javanese Archetypes) */}
+        <div className="mb-2.5 max-w-[396px]">
+          <div className="flex items-baseline justify-between mb-1">
+            <span className="text-[11px] font-mono-num uppercase tracking-wider text-amber-300 font-semibold">
+              {isMajapahit ? 'Pilih Tokoh Jawa' : 'Pilih Gladiator (Keahlian)'}
             </span>
             <span className="text-[11px] font-mono-num text-amber-200/85">
               {activeChar.titleLabel}
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Pilih karakter gladiator">
-            {CHARACTER_LIST.map((c) => {
+          <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Pilih karakter">
+            {characters.map((c) => {
               const isSelected = c.id === selectedCharacter;
               return (
                 <button
@@ -110,9 +153,9 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           </div>
         </div>
 
-        {/* Step 2: Historical Gladiator Weapon Armory */}
-        <div className="mb-3 max-w-sm">
-          <div className="flex items-baseline justify-between mb-1.5">
+        {/* Step 2: Historical Armory */}
+        <div className="mb-2.5 max-w-[396px]">
+          <div className="flex items-baseline justify-between mb-1">
             <span className="text-[11px] font-mono-num uppercase tracking-wider text-amber-300 font-semibold">
               Pilih Senjata [1–4]
             </span>
@@ -121,8 +164,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Pilih senjata gladiator">
-            {WEAPON_LIST.map((w) => {
+          <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Pilih senjata">
+            {weapons.map((w) => {
               const isSelected = w.id === selectedWeapon;
               return (
                 <button
@@ -153,10 +196,9 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             })}
           </div>
 
-          {/* Live Combined Character + Weapon Build Readout */}
           <div
             data-testid="selected-build-stats"
-            className="mt-2 px-2.5 py-1.5 rounded bg-[#140d07]/90 border border-amber-900/50 text-[11px] font-mono-num text-amber-200 flex items-center justify-between"
+            className="mt-1.5 px-2.5 py-1.5 rounded bg-[#140d07]/90 border border-amber-900/50 text-[11px] font-mono-num text-amber-200 flex items-center justify-between"
           >
             <span>HP {activeChar.maxHp}</span>
             <span>DMG {effectiveDamage}</span>
@@ -166,14 +208,14 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         </div>
 
         {/* <= 3 Menu Actions Total */}
-        <div className="flex flex-col gap-2 max-w-sm">
+        <div className="flex flex-col gap-2 max-w-[396px]">
           <button
             type="button"
             data-start="true"
             onClick={onStart}
-            className="w-full py-3 px-5 rounded-md bg-amber-500 hover:bg-amber-400 active:bg-amber-600 text-stone-950 font-display font-bold text-sm md:text-base tracking-wide transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 whitespace-nowrap truncate"
+            className="w-full py-2.5 px-3 rounded-md bg-amber-500 hover:bg-amber-400 active:bg-amber-600 text-stone-950 font-display font-bold text-xs md:text-sm tracking-wide transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 whitespace-nowrap truncate"
           >
-            Start Duel · {activeChar.name} ({activeWeapon.name})
+            Mulai Duel · {activeChar.name} ({activeWeapon.name})
           </button>
 
           <div className="grid grid-cols-2 gap-2">
@@ -201,8 +243,10 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         </div>
       </div>
 
-      {/* High-Contrast Control Hint over Sunlit Arena Sand */}
+      {/* High-Contrast Control Hint */}
       <div className="self-start text-xs text-amber-100 bg-[#140d07]/80 px-3 py-1.5 rounded-md tracking-wide">
+        <span>L Pindah Tempat</span>
+        <span className="mx-2 text-amber-500/70">·</span>
         <span>1–4 Senjata</span>
         <span className="mx-2 text-amber-500/70">·</span>
         <span>A / D Move</span>
@@ -212,8 +256,6 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         <span>Space / Click Strike</span>
         <span className="mx-2 text-amber-500/70">·</span>
         <span>E / Right-Click Parry</span>
-        <span className="mx-2 text-amber-500/70">·</span>
-        <span>Enter / Space Start</span>
       </div>
     </div>
   );

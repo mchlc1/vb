@@ -45,6 +45,8 @@ export function createGladiatorRig(
   crestColor: number,
   armorBump: THREE.Texture,
   scutumMap: THREE.Texture,
+  jarikMap: THREE.Texture,
+  tamengMap: THREE.Texture,
   contactShadowMap: THREE.Texture,
   castShadowOvalMap: THREE.Texture,
   sunShadowDir: SunShadowDirection,
@@ -63,7 +65,6 @@ export function createGladiatorRig(
     return m;
   };
 
-  // Authentic 80 AD Roman Materials with realistic roughness contrast (>= 0.25 delta)
   const skinMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xc58f68,
@@ -82,6 +83,14 @@ export function createGladiatorRig(
     })
   );
 
+  const blackHairMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x161210,
+      roughness: 0.78,
+      metalness: 0.04,
+    })
+  );
+
   const clothMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: tunicColor,
@@ -90,9 +99,26 @@ export function createGladiatorRig(
     })
   );
 
+  const jarikMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: tunicColor,
+      map: jarikMap,
+      roughness: 0.88,
+      metalness: 0.02,
+    })
+  );
+
+  const shirtClothMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x57432f,
+      roughness: 0.9,
+      metalness: 0.02,
+    })
+  );
+
   const armorMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xb68a46, // Polished Roman bronze
+      color: 0xb68a46,
       roughness: 0.26,
       metalness: 0.88,
       bumpMap: armorBump,
@@ -118,7 +144,7 @@ export function createGladiatorRig(
 
   const coreMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: crestColor, // Horsehair crest & faction trim
+      color: crestColor,
       roughness: 0.82,
       metalness: 0.05,
     })
@@ -169,7 +195,7 @@ export function createGladiatorRig(
   root.add(directionalCastShadow);
   const worldShadowAngle = Math.atan2(-sunShadowDir.z, sunShadowDir.x);
 
-  // 1. Hips, Subligaculum Loincloth & Leather Balteus Belt (Pivot y = 0.98m)
+  // 1. Hips, Roman Subligaculum OR Javanese Kain Jarik + Ikat Pinggang Kain
   const hips = new THREE.Group();
   hips.position.y = 0.98;
   root.add(hips);
@@ -179,6 +205,32 @@ export function createGladiatorRig(
     clothMat
   );
   hips.add(subligaculum);
+
+  const jarikSkirt = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.265, 0.32, 0.56, 14)),
+    jarikMat
+  );
+  jarikSkirt.scale.set(1.04, 1, 1.24);
+  jarikSkirt.position.y = -0.15;
+  jarikSkirt.visible = false;
+  hips.add(jarikSkirt);
+
+  const clothBeltSash = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.278, 0.28, 0.14, 14)),
+    coreMat
+  );
+  clothBeltSash.scale.set(1.04, 1, 1.24);
+  clothBeltSash.position.y = 0.09;
+  clothBeltSash.visible = false;
+  hips.add(clothBeltSash);
+
+  const clothBeltDrape = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.11, 0.34, 0.04)),
+    coreMat
+  );
+  clothBeltDrape.position.set(0.08, -0.1, 0.335);
+  clothBeltDrape.visible = false;
+  hips.add(clothBeltDrape);
 
   const beltMesh = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.245, 0.245, 0.11, 12)),
@@ -191,7 +243,10 @@ export function createGladiatorRig(
   beltBuckle.position.set(0, 0.09, 0.23);
   hips.add(beltBuckle);
 
-  // 2. Articulated Muscular Legs + Bronze Ocrea Shin Greave + Caligae Sandals
+  // 2. Articulated Legs + Roman Bronze Ocrea vs Javanese Bare Shins
+  const ocreaMeshes: THREE.Mesh[] = [];
+  const sandalMeshes: THREE.Mesh[] = [];
+
   const buildLeg = (sideX: number, hasBronzeGreave: boolean) => {
     const thigh = new THREE.Group();
     thigh.position.set(sideX, -0.06, 0);
@@ -223,11 +278,14 @@ export function createGladiatorRig(
 
     if (hasBronzeGreave) {
       const ocrea = new THREE.Mesh(
-        trackGeo(new THREE.CylinderGeometry(0.094, 0.076, 0.36, 10, 1, false, -Math.PI * 0.45, Math.PI * 0.9)),
+        trackGeo(
+          new THREE.CylinderGeometry(0.094, 0.076, 0.36, 10, 1, false, -Math.PI * 0.45, Math.PI * 0.9)
+        ),
         armorMat
       );
       ocrea.position.y = -0.2;
       knee.add(ocrea);
+      ocreaMeshes.push(ocrea);
     } else {
       const shinWrap = new THREE.Mesh(
         trackGeo(new THREE.CylinderGeometry(0.09, 0.074, 0.26, 10)),
@@ -235,11 +293,13 @@ export function createGladiatorRig(
       );
       shinWrap.position.y = -0.25;
       knee.add(shinWrap);
+      ocreaMeshes.push(shinWrap);
     }
 
     const sandalFoot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.13, 0.09, 0.27)), leatherMat);
     sandalFoot.position.set(0, -0.44, 0.045);
     knee.add(sandalFoot);
+    sandalMeshes.push(sandalFoot);
 
     return { thigh, knee };
   };
@@ -247,7 +307,7 @@ export function createGladiatorRig(
   const leftLeg = buildLeg(-0.16, true);
   const rightLeg = buildLeg(0.16, false);
 
-  // 3. Torso, Sculpted Bare Chest, Diagonal Leather Balteus & Shoulder Galerus
+  // 3. Torso, Sculpted Chest, Roman Harness OR Simple Traditional Javanese Shirt
   const spine = new THREE.Group();
   spine.position.y = 0.14;
   hips.add(spine);
@@ -282,7 +342,15 @@ export function createGladiatorRig(
   chestTorso.position.y = 0.48;
   spine.add(chestTorso);
 
-  // Diagonal leather harness + bronze pectoral disk (cardiophylax)
+  // Simple Javanese traditional shirt collar trim (torso itself swaps material to avoid z-fighting)
+  const jawaShirt = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.15, 0.18, 0.1, 10)),
+    shirtClothMat
+  );
+  jawaShirt.position.set(0, 0.72, 0.02);
+  jawaShirt.visible = false;
+  spine.add(jawaShirt);
+
   const balteusStrap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.68, 0.38)), leatherMat);
   balteusStrap.position.set(0, 0.48, 0);
   balteusStrap.rotation.z = 0.56;
@@ -296,7 +364,6 @@ export function createGladiatorRig(
   pectoralPlate.position.set(0, 0.52, 0.185);
   spine.add(pectoralPlate);
 
-  // Short Roman Shoulder Capelet in faction color for instant silhouette read
   const shoulderSash = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.24, 0.32, 0.22, 10, 1, true, Math.PI * 0.65, Math.PI * 0.7)),
     coreMat
@@ -304,7 +371,7 @@ export function createGladiatorRig(
   shoulderSash.position.set(0, 0.6, -0.05);
   spine.add(shoulderSash);
 
-  // 4. Neck & Historically Authentic Roman Gladiator Bronze Helmet (Galea / Murmillo with Crest & Cheek Guards)
+  // 4. Neck, Roman Helmet OR Serious Javanese Head with Black Tied-Back Hair / Udeng Headband
   const neck = new THREE.Group();
   neck.position.y = 0.78;
   spine.add(neck);
@@ -317,21 +384,50 @@ export function createGladiatorRig(
   helmetBowl.position.y = 0.25;
   neck.add(helmetBowl);
 
-  // Bare-headed skull + dark hair crown for unhelmeted Retiarius class
   const bareHead = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.155, 14, 10)), skinMat);
   bareHead.position.y = 0.24;
   bareHead.visible = false;
   neck.add(bareHead);
 
+  // Serious watchful brow ridge + nose bridge for Javanese face
+  const browRidge = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.17, 0.028, 0.05)), skinMat);
+  browRidge.position.set(0, 0.27, 0.14);
+  browRidge.visible = false;
+  neck.add(browRidge);
+
   const bareHair = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.16, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.58)),
-    leatherMat
+    trackGeo(new THREE.SphereGeometry(0.162, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.58)),
+    blackHairMat
   );
   bareHair.position.y = 0.255;
   bareHair.visible = false;
   neck.add(bareHair);
 
-  // Broad rear/side gladiator helmet brim
+  // Black somewhat long hair tied back (gelung / ikatan belakang)
+  const tiedHairBun = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.075, 10, 8)), blackHairMat);
+  tiedHairBun.position.set(0, 0.23, -0.155);
+  tiedHairBun.visible = false;
+  neck.add(tiedHairBun);
+
+  const tiedHairTail = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.044, 0.022, 0.24, 8)),
+    blackHairMat
+  );
+  tiedHairTail.position.set(0, 0.12, -0.195);
+  tiedHairTail.rotation.x = 0.32;
+  tiedHairTail.visible = false;
+  neck.add(tiedHairTail);
+
+  // Traditional Javanese Udeng headband (sits cleanly on forehead above brow)
+  const udengBand = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.165, 0.168, 0.055, 14)),
+    coreMat
+  );
+  udengBand.position.set(0, 0.322, -0.012);
+  udengBand.rotation.x = -0.14;
+  udengBand.visible = false;
+  neck.add(udengBand);
+
   const helmetBrim = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.24, 0.25, 0.03, 16)),
     armorMat
@@ -340,8 +436,12 @@ export function createGladiatorRig(
   helmetBrim.rotation.x = -0.15;
   neck.add(helmetBrim);
 
-  // Cheek guards (bucculae) & perforated bronze face guard
-  const facePlate = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.17, 0.155, 0.16, 12, 1, false, -Math.PI * 0.42, Math.PI * 0.84)), steelMat);
+  const facePlate = new THREE.Mesh(
+    trackGeo(
+      new THREE.CylinderGeometry(0.17, 0.155, 0.16, 12, 1, false, -Math.PI * 0.42, Math.PI * 0.84)
+    ),
+    steelMat
+  );
   facePlate.position.set(0, 0.2, 0.02);
   neck.add(facePlate);
 
@@ -349,7 +449,6 @@ export function createGladiatorRig(
   eyeSlit.position.set(0, 0.245, 0.165);
   neck.add(eyeSlit);
 
-  // Horsehair Roman Crest (Crista)
   const crestHolder = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.045, 0.06, 0.3)), armorMat);
   crestHolder.position.set(0, 0.42, -0.01);
   neck.add(crestHolder);
@@ -358,7 +457,7 @@ export function createGladiatorRig(
   horsehairCrest.position.set(0, 0.49, -0.03);
   neck.add(horsehairCrest);
 
-  // 5. Right Sword Arm (Bronze Galerus Pauldron + Segmented Manica + Roman Gladius Short Sword)
+  // 5. Right Sword Arm (Bronze Galerus hidden in Majapahit)
   const rShoulder = new THREE.Group();
   rShoulder.position.set(0.43, 0.65, 0);
   spine.add(rShoulder);
@@ -381,7 +480,6 @@ export function createGladiatorRig(
   rElbow.position.y = -0.34;
   rShoulder.add(rElbow);
 
-  // Segmented Manica arm guard on forearm
   const rManica = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.082, 0.068, 0.31, 10)),
     leatherMat
@@ -398,143 +496,211 @@ export function createGladiatorRig(
   rWrist.position.y = -0.32;
   rElbow.add(rWrist);
 
-  // Weapon Mount (Gladius, Curved Thracian Sica, Retiarius Trident, Hoplomachus Hasta)
+  // Weapon Mount (4 Roman + 4 Historical Javanese Weapons)
   const weaponMount = new THREE.Group();
   weaponMount.rotation.x = Math.PI / 2.2;
   rWrist.add(weaponMount);
 
-  const grip = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 0.22, 10)), leatherMat);
+  const grip = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.028, 0.028, 0.22, 10)), woodMat);
   grip.position.y = 0.02;
   weaponMount.add(grip);
 
-  // 1) Classic Roman Gladius
+  // --- ROMAN WEAPONS ---
   const gladiusGroup = new THREE.Group();
   weaponMount.add(gladiusGroup);
-
   const pommel = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.048, 10, 10)), armorMat);
   pommel.position.y = -0.11;
   gladiusGroup.add(pommel);
-
   const handGuard = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.068, 12, 8)), armorMat);
   handGuard.scale.set(1.2, 0.65, 1.0);
   handGuard.position.y = 0.14;
   gladiusGroup.add(handGuard);
-
   const bladeBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.022, 0.94, 0.085)), swordEdgeMat);
   bladeBody.position.set(0, 0.62, 0);
   gladiusGroup.add(bladeBody);
-
   const bladePoint = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.045, 0.2, 4)), swordEdgeMat);
   bladePoint.rotation.y = Math.PI / 4;
   bladePoint.position.set(0, 1.18, 0);
   gladiusGroup.add(bladePoint);
 
-  // 2) Curved Thracian Sica (Angled hooked scimitar blade)
   const sicaGroup = new THREE.Group();
   sicaGroup.visible = false;
   weaponMount.add(sicaGroup);
-
   const sicaPommel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.036, 0.042, 0.07, 10)), armorMat);
   sicaPommel.position.y = -0.12;
   sicaGroup.add(sicaPommel);
-
   const sicaGuard = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.04, 0.17)), armorMat);
   sicaGuard.position.y = 0.14;
   sicaGroup.add(sicaGuard);
-
   const sicaBaseBlade = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.02, 0.44, 0.075)), swordEdgeMat);
   sicaBaseBlade.position.set(0, 0.36, 0);
   sicaGroup.add(sicaBaseBlade);
-
   const sicaCurveBlade = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.02, 0.48, 0.07)), swordEdgeMat);
   sicaCurveBlade.position.set(0, 0.75, -0.095);
   sicaCurveBlade.rotation.x = 0.42;
   sicaGroup.add(sicaCurveBlade);
-
   const sicaHookTip = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.04, 0.2, 4)), swordEdgeMat);
   sicaHookTip.position.set(0, 1.03, -0.22);
   sicaHookTip.rotation.set(0.56, Math.PI / 4, 0);
   sicaGroup.add(sicaHookTip);
 
-  // 3) Retiarius Three-Pronged Trident (Tridens) — tines oriented in Y-Z plane for crisp side silhouette
   const tridentGroup = new THREE.Group();
   tridentGroup.visible = false;
   weaponMount.add(tridentGroup);
-
   const tridentShaft = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.026, 0.028, 2.08, 8)), woodMat);
   tridentShaft.position.y = 0.48;
   tridentGroup.add(tridentShaft);
-
   const tridentButt = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.038, 8, 8)), armorMat);
   tridentButt.position.y = -0.57;
   tridentGroup.add(tridentButt);
-
   const tridentCollar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.04, 0.035, 0.12, 8)), armorMat);
   tridentCollar.position.y = 1.48;
   tridentGroup.add(tridentCollar);
-
   const tridentCrossbar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.048, 0.05, 0.44)), armorMat);
   tridentCrossbar.position.y = 1.54;
   tridentGroup.add(tridentCrossbar);
-
   const centerTineStem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.015, 0.02, 0.36, 6)), swordEdgeMat);
   centerTineStem.position.set(0, 1.74, 0);
   tridentGroup.add(centerTineStem);
-
   const centerTineTip = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.034, 0.15, 4)), swordEdgeMat);
   centerTineTip.rotation.y = Math.PI / 4;
   centerTineTip.position.set(0, 1.98, 0);
   tridentGroup.add(centerTineTip);
-
   for (const tz of [-0.18, 0.18]) {
     const sideTineStem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.013, 0.017, 0.28, 6)), swordEdgeMat);
     sideTineStem.position.set(0, 1.7, tz);
     sideTineStem.rotation.x = tz > 0 ? -0.08 : 0.08;
     tridentGroup.add(sideTineStem);
-
     const sideTineTip = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.03, 0.13, 4)), swordEdgeMat);
     sideTineTip.rotation.y = Math.PI / 4;
     sideTineTip.position.set(0, 1.89, tz * 1.07);
     tridentGroup.add(sideTineTip);
   }
 
-  // 4) Hoplomachus Heavy Thrusting Spear (Hasta)
   const hastaGroup = new THREE.Group();
   hastaGroup.visible = false;
   weaponMount.add(hastaGroup);
-
   const hastaShaft = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.03, 0.032, 1.98, 8)), woodMat);
   hastaShaft.position.y = 0.44;
   hastaGroup.add(hastaShaft);
-
   const hastaButtSpike = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.032, 0.16, 6)), armorMat);
   hastaButtSpike.rotation.x = Math.PI;
   hastaButtSpike.position.y = -0.61;
   hastaGroup.add(hastaButtSpike);
-
   const hastaSocket = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.044, 0.036, 0.14, 8)), armorMat);
   hastaSocket.position.y = 1.44;
   hastaGroup.add(hastaSocket);
-
   const hastaHeadFlange = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.028, 0.16, 0.11)), swordEdgeMat);
   hastaHeadFlange.position.y = 1.54;
   hastaGroup.add(hastaHeadFlange);
-
   const hastaSpearHead = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.08, 0.42, 4)), swordEdgeMat);
   hastaSpearHead.scale.set(0.45, 1, 1.25);
   hastaSpearHead.position.y = 1.78;
   hastaGroup.add(hastaSpearHead);
+
+  // --- JAVANESE MAJAPAHIT WEAPONS ---
+  // 1) Keris (Asymmetric Gandik Base + Serpentine Luk Segments + Carved Hulu Hilt)
+  const kerisGroup = new THREE.Group();
+  kerisGroup.visible = false;
+  weaponMount.add(kerisGroup);
+  const kerisHulu = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.044, 10, 8)), woodMat);
+  kerisHulu.scale.set(0.85, 1.35, 1.15);
+  kerisHulu.position.set(0, -0.08, 0.025);
+  kerisHulu.rotation.x = 0.35;
+  kerisGroup.add(kerisHulu);
+  const kerisMendak = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.038, 0.034, 0.035, 10)), armorMat);
+  kerisMendak.position.y = 0.13;
+  kerisGroup.add(kerisMendak);
+  const kerisGanja = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.026, 0.045, 0.14)), swordEdgeMat);
+  kerisGanja.position.set(0, 0.17, 0.015);
+  kerisGroup.add(kerisGanja);
+  const lukOffsets = [0.024, -0.024, 0.02, -0.018, 0.012];
+  lukOffsets.forEach((lz, i) => {
+    const seg = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.018, 0.145, 0.056 - i * 0.006)),
+      swordEdgeMat
+    );
+    seg.position.set(0, 0.255 + i * 0.12, lz);
+    seg.rotation.x = lz > 0 ? -0.22 : 0.22;
+    kerisGroup.add(seg);
+  });
+  const kerisTip = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.026, 0.16, 4)), swordEdgeMat);
+  kerisTip.rotation.y = Math.PI / 4;
+  kerisTip.position.set(0, 0.91, 0);
+  kerisGroup.add(kerisTip);
+
+  // 2) Golok (Short Broad Heavy Javanese Chopping Blade)
+  const golokGroup = new THREE.Group();
+  golokGroup.visible = false;
+  weaponMount.add(golokGroup);
+  const golokPommel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.045, 0.07, 0.06)), woodMat);
+  golokPommel.position.set(0, -0.1, -0.01);
+  golokGroup.add(golokPommel);
+  const golokCollar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.035, 0.035, 0.05, 8)), armorMat);
+  golokCollar.position.y = 0.13;
+  golokGroup.add(golokCollar);
+  const golokLower = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.022, 0.38, 0.115)), swordEdgeMat);
+  golokLower.position.set(0, 0.35, -0.01);
+  golokGroup.add(golokLower);
+  const golokUpper = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.02, 0.42, 0.135)), swordEdgeMat);
+  golokUpper.position.set(0, 0.72, -0.03);
+  golokUpper.rotation.x = 0.12;
+  golokGroup.add(golokUpper);
+  const golokTip = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.068, 0.18, 4)), swordEdgeMat);
+  golokTip.scale.set(0.32, 1, 1);
+  golokTip.position.set(0, 0.99, -0.05);
+  golokTip.rotation.x = 0.25;
+  golokGroup.add(golokTip);
+
+  // 3) Pedang Jawa (Long Forged Iron Blade + Brass Guard)
+  const pedangGroup = new THREE.Group();
+  pedangGroup.visible = false;
+  weaponMount.add(pedangGroup);
+  const pedangPommel = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.042, 8, 8)), armorMat);
+  pedangPommel.position.y = -0.11;
+  pedangGroup.add(pedangPommel);
+  const pedangGuard = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.045, 0.035, 0.19)), armorMat);
+  pedangGuard.position.y = 0.14;
+  pedangGroup.add(pedangGuard);
+  const pedangBlade = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.02, 1.02, 0.082)), swordEdgeMat);
+  pedangBlade.position.set(0, 0.66, -0.015);
+  pedangBlade.rotation.x = 0.05;
+  pedangGroup.add(pedangBlade);
+  const pedangTip = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.044, 0.22, 4)), swordEdgeMat);
+  pedangTip.rotation.set(0.08, Math.PI / 4, 0);
+  pedangTip.position.set(0, 1.25, -0.045);
+  pedangGroup.add(pedangTip);
+
+  // 4) Tombak Jawa (Long Teak Wood Shaft + Leaf-Shaped Forged Iron Spearhead)
+  const tombakGroup = new THREE.Group();
+  tombakGroup.visible = false;
+  weaponMount.add(tombakGroup);
+  const tombakShaft = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.027, 0.03, 2.05, 8)), woodMat);
+  tombakShaft.position.y = 0.45;
+  tombakGroup.add(tombakShaft);
+  const tombakFerrule = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.042, 0.034, 0.15, 8)), armorMat);
+  tombakFerrule.position.y = 1.48;
+  tombakGroup.add(tombakFerrule);
+  const tombakHead = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.078, 0.44, 4)), swordEdgeMat);
+  tombakHead.scale.set(0.42, 1, 1.32);
+  tombakHead.position.y = 1.76;
+  tombakGroup.add(tombakHead);
 
   const weaponMeshes: Record<WeaponId, THREE.Group> = {
     gladius: gladiusGroup,
     sica: sicaGroup,
     trident: tridentGroup,
     hasta: hastaGroup,
+    keris: kerisGroup,
+    golok: golokGroup,
+    pedang: pedangGroup,
+    tombak: tombakGroup,
   };
   let activeWeaponId: WeaponId = 'gladius';
 
-  // Subtle Steel Motion Arc Crescent during active sword strike
-  const slashGeo = trackGeo(new THREE.RingGeometry(0.95, 1.24, 28, 1, -Math.PI * 0.36, Math.PI * 0.72));
+  const slashGeo = trackGeo(
+    new THREE.RingGeometry(0.95, 1.24, 28, 1, -Math.PI * 0.36, Math.PI * 0.72)
+  );
   const slashArcMat = trackMat(
     new THREE.MeshBasicMaterial({
       color: 0xfef3c7,
@@ -550,7 +716,7 @@ export function createGladiatorRig(
   slashArcMesh.rotation.y = Math.PI / 2;
   spine.add(slashArcMesh);
 
-  // 6. Left Shield Arm + Historically Accurate Rectangular Curved Roman Scutum Shield
+  // 6. Left Shield Arm + Scutum / Javanese Tameng Shield
   const lShoulder = new THREE.Group();
   lShoulder.position.set(-0.43, 0.65, 0);
   spine.add(lShoulder);
@@ -584,9 +750,10 @@ export function createGladiatorRig(
       side: THREE.DoubleSide,
     })
   );
-  // Curved rectangular Roman Scutum held upright on the left forearm
   const shieldMesh = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.42, 0.42, 0.78, 14, 1, true, -Math.PI * 0.28, Math.PI * 0.56)),
+    trackGeo(
+      new THREE.CylinderGeometry(0.42, 0.42, 0.78, 14, 1, true, -Math.PI * 0.28, Math.PI * 0.56)
+    ),
     shieldMat
   );
   shieldMesh.position.set(-0.08, -0.14, 0.16);
@@ -598,7 +765,6 @@ export function createGladiatorRig(
   umboBoss.position.set(0, 0, 0.42);
   shieldMesh.add(umboBoss);
 
-  // Enable shadow casting across gladiator parts
   if (enableShadows) {
     root.traverse((obj) => {
       if (
@@ -614,6 +780,7 @@ export function createGladiatorRig(
   }
 
   let activeCharacterId: CharacterId | null = null;
+  let activeEra: 'rome' | 'majapahit' = 'rome';
   let characterShieldScale = 1.0;
 
   const updatePose = (
@@ -623,25 +790,116 @@ export function createGladiatorRig(
     facingSign: number,
     armOverride?: ArmTrackingTarget
   ) => {
-    if (fighter.id === 'player' && fighter.character !== activeCharacterId) {
+    if (fighter.character !== activeCharacterId) {
       const charSpec = getCharacterSpec(fighter.character);
+      const isBotJawa = fighter.id === 'bot' && charSpec.era === 'majapahit';
       activeCharacterId = fighter.character;
-      clothMat.color.setHex(charSpec.tunicColor);
-      coreMat.color.setHex(charSpec.crestColor);
-      armorMat.color.setHex(charSpec.armorColor);
-      const isHelmeted = charSpec.hasCrest || charSpec.hasFaceGuard;
-      helmetBowl.visible = isHelmeted;
-      helmetBrim.visible = isHelmeted;
-      bareHead.visible = !isHelmeted;
-      bareHair.visible = !isHelmeted;
-      facePlate.visible = charSpec.hasFaceGuard;
-      eyeSlit.visible = charSpec.hasFaceGuard;
-      crestHolder.visible = charSpec.hasCrest;
-      horsehairCrest.visible = charSpec.hasCrest;
-      if (charSpec.hasCrest) {
-        horsehairCrest.scale.y = charSpec.crestHeightScale;
+      activeEra = charSpec.era;
+
+      const effectiveSkin = charSpec.skinColor;
+      const effectiveTunic = isBotJawa ? 0x451a12 : charSpec.tunicColor;
+      const effectiveBelt = isBotJawa ? 0x991b1b : charSpec.crestColor;
+      const effectiveArmor = isBotJawa ? 0x5c4732 : charSpec.armorColor;
+
+      skinMat.color.setHex(effectiveSkin);
+      clothMat.color.setHex(effectiveTunic);
+      jarikMat.color.setHex(isBotJawa ? 0x7c4330 : 0xffffff);
+      coreMat.color.setHex(effectiveBelt);
+      armorMat.color.setHex(effectiveArmor);
+      shirtClothMat.color.setHex(isBotJawa ? 0x2f1e15 : 0x57432f);
+
+      if (charSpec.era === 'majapahit') {
+        // 14th-15th Century Javanese Outfit & Serious Face + Tied-Back Black Hair
+        subligaculum.visible = false;
+        beltMesh.visible = false;
+        beltBuckle.visible = false;
+        balteusStrap.visible = false;
+        pectoralPlate.visible = false;
+        shoulderSash.visible = false;
+        rGalerus.visible = false;
+        rManica.visible = false;
+        manicaBand.visible = false;
+        ocreaMeshes.forEach((m) => (m.visible = false));
+        sandalMeshes.forEach((m) => (m.visible = false));
+
+        jarikSkirt.visible = true;
+        clothBeltSash.visible = true;
+        clothBeltDrape.visible = true;
+        const torsoMat = charSpec.hasShirt ? shirtClothMat : skinMat;
+        abdomen.material = torsoMat;
+        chestTorso.material = torsoMat;
+        jawaShirt.visible = charSpec.hasShirt;
+
+        helmetBowl.visible = false;
+        helmetBrim.visible = false;
+        facePlate.visible = false;
+        eyeSlit.visible = false;
+        crestHolder.visible = false;
+        horsehairCrest.visible = false;
+
+        bareHead.visible = true;
+        browRidge.visible = true;
+        bareHair.visible = true;
+        bareHair.material = blackHairMat;
+        tiedHairBun.visible = true;
+        tiedHairTail.visible = true;
+        udengBand.visible = isBotJawa || charSpec.hasHeadband;
+
+        shieldMat.map = tamengMap;
+        shieldMat.needsUpdate = true;
+      } else {
+        // 80 AD Roman Gladiator Outfit (preserving Secutor crimson for bot)
+        const botTunic = fighter.id === 'bot' ? 0x7f1d1d : charSpec.tunicColor;
+        const botCrest = fighter.id === 'bot' ? 0xdc2626 : charSpec.crestColor;
+        const botArmor = fighter.id === 'bot' ? 0xb68a46 : charSpec.armorColor;
+        clothMat.color.setHex(botTunic);
+        coreMat.color.setHex(botCrest);
+        armorMat.color.setHex(botArmor);
+
+        subligaculum.visible = true;
+        beltMesh.visible = true;
+        beltBuckle.visible = true;
+        balteusStrap.visible = true;
+        pectoralPlate.visible = true;
+        shoulderSash.visible = true;
+        rGalerus.visible = true;
+        rManica.visible = true;
+        manicaBand.visible = true;
+        ocreaMeshes.forEach((m) => (m.visible = true));
+        sandalMeshes.forEach((m) => (m.visible = true));
+
+        jarikSkirt.visible = false;
+        clothBeltSash.visible = false;
+        clothBeltDrape.visible = false;
+        abdomen.material = skinMat;
+        chestTorso.material = skinMat;
+        jawaShirt.visible = false;
+        browRidge.visible = false;
+        tiedHairBun.visible = false;
+        tiedHairTail.visible = false;
+        udengBand.visible = false;
+        bareHair.material = leatherMat;
+
+        const isHelmeted = fighter.id === 'bot' || charSpec.hasCrest || charSpec.hasFaceGuard;
+        helmetBowl.visible = isHelmeted;
+        helmetBrim.visible = isHelmeted;
+        bareHead.visible = !isHelmeted;
+        bareHair.visible = !isHelmeted;
+        facePlate.visible = fighter.id === 'bot' || charSpec.hasFaceGuard;
+        eyeSlit.visible = fighter.id === 'bot' || charSpec.hasFaceGuard;
+        crestHolder.visible = fighter.id === 'bot' || charSpec.hasCrest;
+        horsehairCrest.visible = fighter.id === 'bot' || charSpec.hasCrest;
+        if (fighter.id === 'player' && charSpec.hasCrest) {
+          horsehairCrest.scale.y = charSpec.crestHeightScale;
+        } else {
+          horsehairCrest.scale.y = 1.0;
+        }
+
+        shieldMat.map = scutumMap;
+        shieldMat.needsUpdate = true;
       }
-      characterShieldScale = charSpec.shieldScale;
+
+      characterShieldScale = fighter.id === 'bot' ? 1.0 : charSpec.shieldScale;
     }
 
     const weaponSpec = getWeaponSpec(fighter.weapon);
@@ -650,12 +908,13 @@ export function createGladiatorRig(
       activeWeaponId = fighter.weapon;
       weaponMeshes[activeWeaponId].visible = true;
       slashArcMat.color.setHex(weaponSpec.slashColorHex);
-      const isSpear = weaponSpec.style === 'thrust';
+      const isSpear = weaponSpec.style === 'thrust' && (activeWeaponId === 'tombak' || activeWeaponId === 'hasta' || activeWeaponId === 'trident');
       weaponMount.rotation.x = isSpear ? Math.PI / 2.02 : Math.PI / 2.2;
       slashArcMesh.scale.setScalar(isSpear ? 1.24 : 1.0);
     }
 
     const isThrustWeapon = weaponSpec.style === 'thrust';
+    const isShortKeris = activeWeaponId === 'keris';
     const p = getPhaseProgress(fighter);
     const speedNorm = Math.min(1, Math.abs(fighter.vx) / 5.5);
 
@@ -666,9 +925,9 @@ export function createGladiatorRig(
     let targetHipsY = 0.98 + hipBob + idleBreath;
     let targetSpinePitch = 0.08 + speedNorm * 0.12;
     let targetSpineYaw = -0.25;
-    let targetRShoulderX = isThrustWeapon ? -0.32 : -0.45;
+    let targetRShoulderX = isThrustWeapon ? (isShortKeris ? -0.42 : -0.32) : -0.45;
     let targetRShoulderZ = -0.22;
-    let targetRElbowX = isThrustWeapon ? -1.25 : -0.95;
+    let targetRElbowX = isThrustWeapon ? (isShortKeris ? -1.05 : -1.25) : -0.95;
     let targetRWristX = isThrustWeapon ? 0.05 : 0.15;
     let targetRWristZ = 0;
     let targetLShoulderX = -0.5;
@@ -690,7 +949,7 @@ export function createGladiatorRig(
       if (isThrustWeapon) {
         targetSpinePitch = -0.05 * w;
         targetSpineYaw = -0.58 * w;
-        targetRShoulderX = THREE.MathUtils.lerp(-0.32, 0.58, w);
+        targetRShoulderX = THREE.MathUtils.lerp(-0.32, isShortKeris ? 0.42 : 0.58, w);
         targetRShoulderZ = -0.3 * w;
         targetRElbowX = THREE.MathUtils.lerp(-1.25, -1.55, w);
         targetRWristX = -0.15;
@@ -702,7 +961,7 @@ export function createGladiatorRig(
         targetRElbowX = -1.1;
         targetRWristX = -0.25;
       }
-      swordEdgeMat.emissiveIntensity = 0.25 + w * 0.9;
+      swordEdgeMat.emissiveIntensity = activeEra === 'majapahit' ? 0.18 + w * 0.3 : 0.25 + w * 0.9;
     } else if (fighter.phase === 'ACTIVE') {
       const swingCurve = 1 - Math.pow(1 - p, 3);
       targetHipsY = 0.91;
@@ -723,8 +982,8 @@ export function createGladiatorRig(
         targetRWristX = THREE.MathUtils.lerp(-0.2, 0.45, swingCurve);
         slashArcMesh.rotation.z = THREE.MathUtils.lerp(0.65, -0.55, swingCurve);
       }
-      targetSlashOpacity = Math.sin(p * Math.PI) * 0.72;
-      swordEdgeMat.emissiveIntensity = 0.95;
+      targetSlashOpacity = Math.sin(p * Math.PI) * (activeEra === 'majapahit' ? 0.42 : 0.72);
+      swordEdgeMat.emissiveIntensity = activeEra === 'majapahit' ? 0.35 : 0.95;
     } else if (fighter.phase === 'RECOVERY') {
       const rec = p;
       targetSpinePitch = THREE.MathUtils.lerp(0.24, 0.08, rec);
@@ -736,8 +995,8 @@ export function createGladiatorRig(
         targetRShoulderX = THREE.MathUtils.lerp(0.55, -0.45, rec);
         targetRElbowX = THREE.MathUtils.lerp(-0.2, -0.95, rec);
       }
-      targetSlashOpacity = (1 - rec) * 0.22;
-      swordEdgeMat.emissiveIntensity = 0.2;
+      targetSlashOpacity = (1 - rec) * 0.18;
+      swordEdgeMat.emissiveIntensity = 0.14;
     } else if (fighter.phase === 'STUNNED') {
       const recoil = Math.sin(p * Math.PI);
       targetHipsY = 0.94;
@@ -754,7 +1013,6 @@ export function createGladiatorRig(
       targetRShoulderZ = -0.9;
       swordEdgeMat.emissiveIntensity = 0;
     } else if (fighter.isGuarding) {
-      // Raised Roman Scutum shield wall guard
       targetHipsY = 0.92;
       targetSpinePitch = 0.12;
       targetSpineYaw = 0.42;
@@ -765,11 +1023,11 @@ export function createGladiatorRig(
       targetShieldScale = 1.05 * characterShieldScale;
       shieldMesh.rotation.x = THREE.MathUtils.damp(shieldMesh.rotation.x, 1.48, 18, dt);
       shieldMesh.rotation.y = THREE.MathUtils.damp(shieldMesh.rotation.y, 0.05, 18, dt);
-      swordEdgeMat.emissiveIntensity = 0.2;
+      swordEdgeMat.emissiveIntensity = 0.14;
     } else {
       shieldMesh.rotation.x = THREE.MathUtils.damp(shieldMesh.rotation.x, 0.78, 16, dt);
       shieldMesh.rotation.y = THREE.MathUtils.damp(shieldMesh.rotation.y, -0.22, 16, dt);
-      swordEdgeMat.emissiveIntensity = 0.14;
+      swordEdgeMat.emissiveIntensity = 0.1;
     }
 
     const poseLambda = fighter.phase === 'ACTIVE' ? 42 : fighter.phase === 'WINDUP' ? 28 : 16;
@@ -799,9 +1057,9 @@ export function createGladiatorRig(
 
     if (fighter.hitFlashTimer > 0) {
       armorMat.emissive.setHex(0xffe0a0);
-      armorMat.emissiveIntensity = 1.4;
+      armorMat.emissiveIntensity = 1.1;
       skinMat.emissive.setHex(0xffffff);
-      skinMat.emissiveIntensity = 0.85;
+      skinMat.emissiveIntensity = 0.7;
     } else {
       armorMat.emissive.setHex(0x000000);
       armorMat.emissiveIntensity = 0;
@@ -813,7 +1071,6 @@ export function createGladiatorRig(
     const rootYaw = facingSign > 0 ? Math.PI / 2 : -Math.PI / 2;
     root.rotation.y = rootYaw;
 
-    // Keep gladiator's directional cast shadow anchored along world sunlight direction
     const shadowStretch =
       fighter.phase === 'KO' ? 0.68 : fighter.phase === 'ACTIVE' ? 1.14 : fighter.isGuarding ? 1.06 : 1.0;
     const offsetDist = 0.96 * shadowStretch;

@@ -10,11 +10,19 @@ export interface ProceduralTextureSet {
   contactShadowMap: THREE.CanvasTexture;
   castShadowOvalMap: THREE.CanvasTexture;
   archOcclShadowMap: THREE.CanvasTexture;
+  // Majapahit 14th-15th Century Javanese Material Textures
+  redBrickMap: THREE.CanvasTexture;
+  redBrickBump: THREE.CanvasTexture;
+  courtyardFloorMap: THREE.CanvasTexture;
+  mudFloorMap: THREE.CanvasTexture;
+  jarikMap: THREE.CanvasTexture;
+  tamengMap: THREE.CanvasTexture;
+  thatchMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
 export function createProceduralTextures(maxAnisotropy: number): ProceduralTextureSet {
-  // 1. 80 AD Colosseum Harena Sand Floor Albedo (Warm golden compacted sand + raked tracks & timber hypogeum hatches)
+  // 1. 80 AD Colosseum Harena Sand Floor Albedo
   const floorCanvas = document.createElement('canvas');
   floorCanvas.width = 1024;
   floorCanvas.height = 1024;
@@ -28,7 +36,6 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   fCtx.fillStyle = sandGrad;
   fCtx.fillRect(0, 0, 1024, 1024);
 
-  // Subtle sand grain speckles & footprint raked arcs
   for (let i = 0; i < 5200; i++) {
     const x = Math.abs((Math.sin(i * 12.9898) * 43758.5453) % 1) * 1024;
     const y = Math.abs((Math.sin(i * 78.233) * 43758.5453) % 1) * 1024;
@@ -36,7 +43,6 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     fCtx.fillRect(x, y, 2.5, 2.5);
   }
 
-  // Concentric raked sand rings around the duel circle
   const cx = 512;
   const cy = 512;
   const ringRadii = [148, 285, 420, 480];
@@ -49,7 +55,6 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     fCtx.stroke();
   });
 
-  // Subtle wooden hypogeum trapdoor hatch outlines beneath the sand
   const drawHatch = (hx: number, hy: number, hw: number, hh: number) => {
     fCtx.fillStyle = 'rgba(72, 48, 26, 0.22)';
     fCtx.fillRect(hx - hw / 2, hy - hh / 2, hw, hh);
@@ -72,7 +77,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   arenaFloorMap.colorSpace = THREE.SRGBColorSpace;
   arenaFloorMap.anisotropy = maxAnisotropy;
 
-  // 2. Arena Sand Bump Map (Linear space)
+  // 2. Arena Sand & Earth Bump Map (Linear space)
   const bumpCanvas = document.createElement('canvas');
   bumpCanvas.width = 512;
   bumpCanvas.height = 512;
@@ -92,7 +97,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   arenaFloorBump.repeat.set(3, 3);
   arenaFloorBump.anisotropy = maxAnisotropy;
 
-  // 3. Roman Travertine Ashlar Stone Masonry Texture (Albedo + Bump)
+  // 3. Roman Travertine Ashlar Stone Masonry Texture
   const travCanvas = document.createElement('canvas');
   travCanvas.width = 512;
   travCanvas.height = 512;
@@ -139,7 +144,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   travertineBump.repeat.set(2, 2);
   travertineBump.anisotropy = maxAnisotropy;
 
-  // 4. Hammered Bronze & Segmented Iron Armor Micro-relief Bump Map
+  // 4. Hammered Bronze & Segmented Armor Micro-relief Bump Map
   const weaveCanvas = document.createElement('canvas');
   weaveCanvas.width = 256;
   weaveCanvas.height = 256;
@@ -158,20 +163,16 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   armorWeaveBump.wrapT = THREE.RepeatWrapping;
   armorWeaveBump.repeat.set(2, 2);
 
-  // 5. Historical Roman Scutum Shield Emblem Texture (Crimson base + golden-ochre wings & lightning)
+  // 5. Historical Roman Scutum Shield Emblem Texture
   const scutumCanvas = document.createElement('canvas');
   scutumCanvas.width = 256;
   scutumCanvas.height = 384;
   const scCtx = scutumCanvas.getContext('2d')!;
   scCtx.fillStyle = '#8e1b18';
   scCtx.fillRect(0, 0, 256, 384);
-
-  // Brass border rim
   scCtx.strokeStyle = '#d4a348';
   scCtx.lineWidth = 14;
   scCtx.strokeRect(7, 7, 242, 370);
-
-  // Golden Roman eagle wings & thunderbolts
   scCtx.strokeStyle = '#e6b856';
   scCtx.fillStyle = '#e6b856';
   scCtx.lineWidth = 7;
@@ -188,7 +189,6 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     scCtx.quadraticCurveTo(128 + dir * 68, 232, 128 + dir * 32, 192);
     scCtx.fill();
   }
-  // Lightning arrows
   scCtx.beginPath();
   scCtx.moveTo(52, 192);
   scCtx.lineTo(204, 192);
@@ -213,7 +213,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const contactShadowMap = new THREE.CanvasTexture(shadowCanvas);
   contactShadowMap.colorSpace = THREE.SRGBColorSpace;
 
-  // 7. Elongated Directional Cast-Shadow Silhouette Texture (sun-projected figure shadow)
+  // 7. Elongated Directional Cast-Shadow Silhouette Texture
   const castCanvas = document.createElement('canvas');
   castCanvas.width = 256;
   castCanvas.height = 128;
@@ -247,6 +247,193 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const archOcclShadowMap = new THREE.CanvasTexture(occlCanvas);
   archOcclShadowMap.colorSpace = THREE.SRGBColorSpace;
 
+  // 9. Majapahit Red Terracotta Brickwork (Bata Merah) Albedo + Bump
+  const brickCanvas = document.createElement('canvas');
+  brickCanvas.width = 512;
+  brickCanvas.height = 512;
+  const brCtx = brickCanvas.getContext('2d')!;
+  brCtx.fillStyle = '#5c2c1d';
+  brCtx.fillRect(0, 0, 512, 512);
+
+  const brickBumpCanvas = document.createElement('canvas');
+  brickBumpCanvas.width = 512;
+  brickBumpCanvas.height = 512;
+  const brbCtx = brickBumpCanvas.getContext('2d')!;
+  brbCtx.fillStyle = '#5c5c5c';
+  brbCtx.fillRect(0, 0, 512, 512);
+
+  const bRows = 12;
+  const bCols = 6;
+  const bRowH = 512 / bRows;
+  const bColW = 512 / bCols;
+  for (let r = 0; r < bRows; r++) {
+    const off = (r % 2) * (bColW * 0.5);
+    for (let c = -1; c <= bCols; c++) {
+      const bx = c * bColW + off;
+      const by = r * bRowH;
+      const v = ((r * 13 + c * 29) % 24) - 12;
+      const red = Math.max(95, Math.min(185, 148 + v));
+      const grn = Math.max(40, Math.min(90, 66 + Math.round(v * 0.5)));
+      const blu = Math.max(25, Math.min(62, 42 + Math.round(v * 0.35)));
+      brCtx.fillStyle = `rgb(${red}, ${grn}, ${blu})`;
+      brCtx.fillRect(bx + 2, by + 2, bColW - 4, bRowH - 4);
+      // Weathering & moss specks near joints
+      if ((r + c) % 5 === 0) {
+        brCtx.fillStyle = 'rgba(54, 68, 34, 0.22)';
+        brCtx.fillRect(bx + 4, by + bRowH - 8, bColW - 10, 5);
+      }
+      brbCtx.fillStyle = '#a8a8a8';
+      brbCtx.fillRect(bx + 2, by + 2, bColW - 4, bRowH - 4);
+    }
+  }
+  const redBrickMap = new THREE.CanvasTexture(brickCanvas);
+  redBrickMap.colorSpace = THREE.SRGBColorSpace;
+  redBrickMap.wrapS = THREE.RepeatWrapping;
+  redBrickMap.wrapT = THREE.RepeatWrapping;
+  redBrickMap.repeat.set(2, 2);
+  redBrickMap.anisotropy = maxAnisotropy;
+
+  const redBrickBump = new THREE.CanvasTexture(brickBumpCanvas);
+  redBrickBump.colorSpace = THREE.NoColorSpace;
+  redBrickBump.wrapS = THREE.RepeatWrapping;
+  redBrickBump.wrapT = THREE.RepeatWrapping;
+  redBrickBump.repeat.set(2, 2);
+  redBrickBump.anisotropy = maxAnisotropy;
+
+  // 10. Kotaraja Packed Earth & Flagstone Courtyard Floor
+  const courtCanvas = document.createElement('canvas');
+  courtCanvas.width = 1024;
+  courtCanvas.height = 1024;
+  const ctCtx = courtCanvas.getContext('2d')!;
+  const courtGrad = ctCtx.createRadialGradient(512, 512, 30, 512, 512, 512);
+  courtGrad.addColorStop(0, '#8d6442');
+  courtGrad.addColorStop(0.55, '#765033');
+  courtGrad.addColorStop(0.9, '#5b3c25');
+  courtGrad.addColorStop(1, '#442b1a');
+  ctCtx.fillStyle = courtGrad;
+  ctCtx.fillRect(0, 0, 1024, 1024);
+
+  // Subtle reddish laterite dust & laid stone paving slabs near center
+  for (let i = 0; i < 4200; i++) {
+    const x = Math.abs((Math.sin(i * 19.31) * 43758.5453) % 1) * 1024;
+    const y = Math.abs((Math.sin(i * 67.17) * 43758.5453) % 1) * 1024;
+    ctCtx.fillStyle = i % 2 === 0 ? 'rgba(182, 114, 72, 0.14)' : 'rgba(38, 22, 12, 0.16)';
+    ctCtx.fillRect(x, y, 3, 3);
+  }
+  for (let y = 260; y <= 760; y += 64) {
+    for (let x = 180; x <= 840; x += 72) {
+      if ((x + y) % 128 === 0) continue;
+      ctCtx.fillStyle = 'rgba(104, 86, 68, 0.28)';
+      ctCtx.fillRect(x + 4, y + 4, 60, 52);
+      ctCtx.strokeStyle = 'rgba(42, 26, 16, 0.25)';
+      ctCtx.lineWidth = 2;
+      ctCtx.strokeRect(x + 4, y + 4, 60, 52);
+    }
+  }
+  const courtyardFloorMap = new THREE.CanvasTexture(courtCanvas);
+  courtyardFloorMap.colorSpace = THREE.SRGBColorSpace;
+  courtyardFloorMap.anisotropy = maxAnisotropy;
+
+  // 11. Muddy Agrarian Trade Road Floor (Desa & Sawah)
+  const mudCanvas = document.createElement('canvas');
+  mudCanvas.width = 1024;
+  mudCanvas.height = 1024;
+  const mCtx = mudCanvas.getContext('2d')!;
+  const mudGrad = mCtx.createRadialGradient(512, 512, 40, 512, 512, 512);
+  mudGrad.addColorStop(0, '#6a4b32');
+  mudGrad.addColorStop(0.55, '#593e27');
+  mudGrad.addColorStop(0.86, '#473621');
+  mudGrad.addColorStop(1, '#363b21');
+  mCtx.fillStyle = mudGrad;
+  mCtx.fillRect(0, 0, 1024, 1024);
+
+  // Cart ruts & damp puddles along the road
+  mCtx.fillStyle = 'rgba(44, 30, 18, 0.34)';
+  mCtx.fillRect(80, 440, 864, 34);
+  mCtx.fillRect(80, 545, 864, 34);
+  for (let i = 0; i < 4800; i++) {
+    const x = Math.abs((Math.sin(i * 23.41) * 43758.5453) % 1) * 1024;
+    const y = Math.abs((Math.sin(i * 51.83) * 43758.5453) % 1) * 1024;
+    mCtx.fillStyle = i % 3 === 0 ? 'rgba(84, 104, 46, 0.14)' : 'rgba(34, 22, 12, 0.18)';
+    mCtx.fillRect(x, y, 3, 3);
+  }
+  const mudFloorMap = new THREE.CanvasTexture(mudCanvas);
+  mudFloorMap.colorSpace = THREE.SRGBColorSpace;
+  mudFloorMap.anisotropy = maxAnisotropy;
+
+  // 12. Javanese Traditional Kain Jarik Batik/Lurik Pattern
+  const jarikCanvas = document.createElement('canvas');
+  jarikCanvas.width = 256;
+  jarikCanvas.height = 256;
+  const jCtx = jarikCanvas.getContext('2d')!;
+  jCtx.fillStyle = '#c8aa82';
+  jCtx.fillRect(0, 0, 256, 256);
+  jCtx.strokeStyle = 'rgba(48, 28, 16, 0.55)';
+  jCtx.lineWidth = 4;
+  for (let i = -256; i < 512; i += 24) {
+    jCtx.beginPath();
+    jCtx.moveTo(i, 0);
+    jCtx.lineTo(i + 256, 256);
+    jCtx.stroke();
+  }
+  jCtx.fillStyle = 'rgba(66, 38, 20, 0.45)';
+  for (let y = 12; y < 256; y += 32) {
+    for (let x = 12; x < 256; x += 32) {
+      jCtx.beginPath();
+      jCtx.arc(x, y, 4, 0, Math.PI * 2);
+      jCtx.fill();
+    }
+  }
+  const jarikMap = new THREE.CanvasTexture(jarikCanvas);
+  jarikMap.colorSpace = THREE.SRGBColorSpace;
+  jarikMap.wrapS = THREE.RepeatWrapping;
+  jarikMap.wrapT = THREE.RepeatWrapping;
+  jarikMap.repeat.set(2, 1);
+  jarikMap.anisotropy = maxAnisotropy;
+
+  // 13. Traditional Woven Rattan & Hardwood Javanese Tameng Shield
+  const tamengCanvas = document.createElement('canvas');
+  tamengCanvas.width = 256;
+  tamengCanvas.height = 384;
+  const tmCtx = tamengCanvas.getContext('2d')!;
+  tmCtx.fillStyle = '#6c4727';
+  tmCtx.fillRect(0, 0, 256, 384);
+  for (let y = 0; y < 384; y += 14) {
+    tmCtx.fillStyle = y % 28 === 0 ? 'rgba(164, 118, 66, 0.36)' : 'rgba(42, 26, 12, 0.28)';
+    tmCtx.fillRect(0, y, 256, 7);
+  }
+  tmCtx.strokeStyle = '#382210';
+  tmCtx.lineWidth = 14;
+  tmCtx.strokeRect(7, 7, 242, 370);
+  tmCtx.strokeStyle = '#b48a4e';
+  tmCtx.lineWidth = 4;
+  tmCtx.beginPath();
+  tmCtx.arc(128, 192, 62, 0, Math.PI * 2);
+  tmCtx.stroke();
+  const tamengMap = new THREE.CanvasTexture(tamengCanvas);
+  tamengMap.colorSpace = THREE.SRGBColorSpace;
+  tamengMap.anisotropy = maxAnisotropy;
+
+  // 14. Joglo & Pendopo Ijuk / Terracotta Roof Shingles Texture
+  const thatchCanvas = document.createElement('canvas');
+  thatchCanvas.width = 256;
+  thatchCanvas.height = 256;
+  const thCtx = thatchCanvas.getContext('2d')!;
+  thCtx.fillStyle = '#4e3524';
+  thCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 16) {
+    thCtx.fillStyle = y % 32 === 0 ? '#5d3e29' : '#3e291b';
+    thCtx.fillRect(0, y, 256, 13);
+    thCtx.fillStyle = '#291a10';
+    thCtx.fillRect(0, y + 13, 256, 3);
+  }
+  const thatchMap = new THREE.CanvasTexture(thatchCanvas);
+  thatchMap.colorSpace = THREE.SRGBColorSpace;
+  thatchMap.wrapS = THREE.RepeatWrapping;
+  thatchMap.wrapT = THREE.RepeatWrapping;
+  thatchMap.repeat.set(3, 3);
+  thatchMap.anisotropy = maxAnisotropy;
+
   return {
     arenaFloorMap,
     arenaFloorBump,
@@ -257,6 +444,13 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     contactShadowMap,
     castShadowOvalMap,
     archOcclShadowMap,
+    redBrickMap,
+    redBrickBump,
+    courtyardFloorMap,
+    mudFloorMap,
+    jarikMap,
+    tamengMap,
+    thatchMap,
     dispose: () => {
       arenaFloorMap.dispose();
       arenaFloorBump.dispose();
@@ -267,6 +461,13 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       contactShadowMap.dispose();
       castShadowOvalMap.dispose();
       archOcclShadowMap.dispose();
+      redBrickMap.dispose();
+      redBrickBump.dispose();
+      courtyardFloorMap.dispose();
+      mudFloorMap.dispose();
+      jarikMap.dispose();
+      tamengMap.dispose();
+      thatchMap.dispose();
     },
   };
 }

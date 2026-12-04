@@ -12,6 +12,7 @@ import { mountArenaScene, type ArenaSceneHandle } from './game/arenaScene';
 import {
   createInitialDuelState,
   setPlayerCharacter,
+  setPlayerLocation,
   setPlayerWeapon,
   stepDuelSimulation,
   type DuelState,
@@ -19,6 +20,11 @@ import {
   type MatchStats,
 } from './game/combatEngine';
 import { getCharacterSpec, type CharacterId } from './game/characters';
+import {
+  getLocationSpec,
+  getNextLocationId,
+  type LocationId,
+} from './game/locations';
 import { getWeaponByHotkey, type WeaponId } from './game/weapons';
 import { SoundFX } from './game/soundFx';
 import { VisionController, type VisionStateSnapshot } from './game/visionInput';
@@ -33,6 +39,7 @@ function getInitialScreen(): GameScreenState {
 
 function buildHudSnapshot(state: DuelState): HudSnapshot {
   return {
+    location: state.location,
     playerCharacter: state.player.character,
     playerWeapon: state.player.weapon,
     playerHp: state.player.hp,
@@ -69,7 +76,10 @@ export default function App() {
   const calloutIdRef = useRef(1);
   const lastHudSyncRef = useRef(0);
 
+  const lastFootstepDistRef = useRef(0);
+
   const [screen, setScreen] = useState<GameScreenState>(initialScreen);
+  const [selectedLocation, setSelectedLocation] = useState<LocationId>('colosseum');
   const [selectedCharacter, setSelectedCharacter] = useState<CharacterId>('murmillo');
   const [selectedWeapon, setSelectedWeapon] = useState<WeaponId>('gladius');
   const [showAudit, setShowAudit] = useState(false);
@@ -107,6 +117,8 @@ export default function App() {
 
   const visionEnabledRef = useRef(visionEnabled);
   visionEnabledRef.current = visionEnabled;
+  const selectedLocationRef = useRef(selectedLocation);
+  selectedLocationRef.current = selectedLocation;
   const selectedCharacterRef = useRef(selectedCharacter);
   selectedCharacterRef.current = selectedCharacter;
   const selectedWeaponRef = useRef(selectedWeapon);
@@ -134,6 +146,27 @@ export default function App() {
   useEffect(() => {
     syncBodyState(screen);
   }, [screen, syncBodyState]);
+
+  const handleSelectLocation = useCallback(
+    (location: LocationId) => {
+      sfxRef.current.unlock();
+      setSelectedLocation(location);
+      selectedLocationRef.current = location;
+
+      const updated = setPlayerLocation(duelRef.current, location);
+      if (updated.changedEra) {
+        setSelectedCharacter(updated.character);
+        selectedCharacterRef.current = updated.character;
+        setSelectedWeapon(updated.weapon);
+        selectedWeaponRef.current = updated.weapon;
+      }
+      setHud(buildHudSnapshot(duelRef.current));
+      if (duelRef.current.screen === 'playing') {
+        pushCallout(getLocationSpec(location).shortName.toUpperCase(), 'amber');
+      }
+    },
+    [pushCallout]
+  );
 
   const handleSelectCharacter = useCallback((character: CharacterId) => {
     const spec = getCharacterSpec(character);
@@ -169,11 +202,13 @@ export default function App() {
       document.activeElement.blur();
     }
     clearInputs();
+    lastFootstepDistRef.current = 0;
     const fresh = createInitialDuelState(
       'playing',
       selectedWeaponRef.current,
       'gladius',
-      selectedCharacterRef.current
+      selectedCharacterRef.current,
+      selectedLocationRef.current
     );
     duelRef.current = fresh;
     setHud(buildHudSnapshot(fresh));
@@ -185,11 +220,13 @@ export default function App() {
 
   const returnToTitle = useCallback(() => {
     clearInputs();
+    lastFootstepDistRef.current = 0;
     const fresh = createInitialDuelState(
       'title',
       selectedWeaponRef.current,
       'gladius',
-      selectedCharacterRef.current
+      selectedCharacterRef.current,
+      selectedLocationRef.current
     );
     duelRef.current = fresh;
     setHud(buildHudSnapshot(fresh));
@@ -286,6 +323,13 @@ export default function App() {
           dashJustPressed,
         });
 
+        // Distant gamelan, forest wildlife & realistic footsteps in Majapahit
+        sfxRef.current.tickAmbient(state.location, state.screen === 'playing', dt);
+        if (state.player.walkDistance - lastFootstepDistRef.current >= 0.92) {
+          lastFootstepDistRef.current = state.player.walkDistance;
+          sfxRef.current.footstep(state.location === 'majapahit_desa');
+        }
+
         // Process synchronized combat audio, particles, and callouts
         for (const ev of state.events) {
           switch (ev.type) {
@@ -373,7 +417,13 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       const cur = duelRef.current.screen;
 
-      const hotkeyWeapon = getWeaponByHotkey(e.key);
+      if (e.code === 'KeyL' && !e.repeat && !showAudit) {
+        e.preventDefault();
+        handleSelectLocation(getNextLocationId(selectedLocationRef.current));
+        return;
+      }
+
+      const hotkeyWeapon = getWeaponByHotkey(e.key, selectedLocationRef.current);
       if (hotkeyWeapon && !showAudit) {
         e.preventDefault();
         handleSelectWeapon(hotkeyWeapon);
@@ -451,7 +501,15 @@ export default function App() {
       window.removeEventListener('blur', onVisibilityOrBlur);
       document.removeEventListener('visibilitychange', onVisibilityOrBlur);
     };
-  }, [clearInputs, handleSelectWeapon, showAudit, startNewDuel, toggleMute, togglePause]);
+  }, [
+    clearInputs,
+    handleSelectLocation,
+    handleSelectWeapon,
+    showAudit,
+    startNewDuel,
+    toggleMute,
+    togglePause,
+  ]);
 
   // Direct Canvas Pointer Combat Controls (Left Click = Strike, Right Click = Guard/Parry)
   const handleArenaPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -483,6 +541,8 @@ export default function App() {
 
       {screen === 'title' && (
         <TitleOverlay
+          selectedLocation={selectedLocation}
+          onSelectLocation={handleSelectLocation}
           selectedCharacter={selectedCharacter}
           onSelectCharacter={handleSelectCharacter}
           selectedWeapon={selectedWeapon}
@@ -503,6 +563,7 @@ export default function App() {
           visionStatus={visionStatus}
           videoRef={videoRef}
           pipCanvasRef={pipCanvasRef}
+          onSelectLocation={handleSelectLocation}
           onSelectWeapon={handleSelectWeapon}
           onToggleMute={toggleMute}
           onPause={togglePause}
@@ -516,6 +577,8 @@ export default function App() {
           winner={endStats.winner}
           botHpRemaining={endStats.botHpRemaining}
           stats={endStats.stats}
+          selectedLocation={selectedLocation}
+          onSelectLocation={handleSelectLocation}
           selectedCharacter={selectedCharacter}
           onSelectCharacter={handleSelectCharacter}
           selectedWeapon={selectedWeapon}

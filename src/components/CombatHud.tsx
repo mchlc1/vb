@@ -1,12 +1,15 @@
 import React from 'react';
 import { type CombatPhase } from '../game/combatEngine';
 import { getCharacterSpec, type CharacterId } from '../game/characters';
+import { getLocationSpec, LOCATION_LIST, type LocationId } from '../game/locations';
 import { type VisionStateSnapshot } from '../game/visionInput';
-import { WEAPON_LIST, getWeaponSpec, type WeaponId } from '../game/weapons';
+import { getWeaponsForLocation, getWeaponSpec, type WeaponId } from '../game/weapons';
 import { CharacterIcon } from './CharacterIcon';
+import { LocationIcon } from './LocationIcon';
 import { WeaponIcon } from './WeaponIcon';
 
 export interface HudSnapshot {
+  location: LocationId;
   playerCharacter: CharacterId;
   playerWeapon: WeaponId;
   playerHp: number;
@@ -38,6 +41,7 @@ interface CombatHudProps {
   visionStatus: VisionStateSnapshot;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   pipCanvasRef: React.RefObject<HTMLCanvasElement | null>;
+  onSelectLocation: (location: LocationId) => void;
   onSelectWeapon: (weapon: WeaponId) => void;
   onToggleMute: () => void;
   onPause: () => void;
@@ -61,6 +65,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
   visionStatus,
   videoRef,
   pipCanvasRef,
+  onSelectLocation,
   onSelectWeapon,
   onToggleMute,
   onPause,
@@ -68,24 +73,26 @@ export const CombatHud: React.FC<CombatHudProps> = ({
 }) => {
   const playerStance = getStanceLabel(hud.playerPhase, hud.playerGuarding);
   const botStance = getStanceLabel(hud.botPhase, hud.botGuarding);
+  const activeLoc = getLocationSpec(hud.location);
   const activeChar = getCharacterSpec(hud.playerCharacter);
   const activeWeapon = getWeaponSpec(hud.playerWeapon);
+  const weapons = getWeaponsForLocation(hud.location);
   const hpPct = Math.max(0, Math.min(100, (hud.playerHp / Math.max(1, hud.playerMaxHp)) * 100));
   const ghostPct = Math.max(0, Math.min(100, (hud.playerGhostHp / Math.max(1, hud.playerMaxHp)) * 100));
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-4 md:p-6">
-      {/* Top Perimeter Duel Bars + Utility Buttons */}
-      <div className="flex items-start justify-between gap-4 w-full">
+      {/* Top Perimeter Duel Bars + Live Location Switcher + Utility Buttons */}
+      <div className="flex items-start justify-between gap-3 w-full">
         {/* Player Plate + Compact Live Weapon Bar (Top-Left) */}
         <div className="flex flex-col gap-1.5">
-          <div className="w-64 sm:w-80 bg-[#0a101f]/90 border border-cyan-500/35 rounded-md p-3">
-            <div className="flex items-baseline justify-between mb-1.5">
-              <div className="flex items-center gap-2 min-w-0">
+          <div className="w-64 sm:w-[344px] bg-[#0a101f]/90 border border-cyan-500/35 rounded-md p-3">
+            <div className="flex items-baseline justify-between gap-2 mb-1.5">
+              <div className="flex items-center gap-1.5 min-w-0">
                 <CharacterIcon character={hud.playerCharacter} className="w-4 h-4 shrink-0" />
                 <span
                   data-testid="hud-player-weapon"
-                  className="font-display text-xs font-bold tracking-wider text-sky-300 truncate"
+                  className="font-display text-[11px] font-bold tracking-wide text-sky-300 truncate"
                 >
                   {activeChar.name.toUpperCase()} · {activeWeapon.name.toUpperCase()}
                 </span>
@@ -101,7 +108,6 @@ export const CombatHud: React.FC<CombatHudProps> = ({
               </div>
             </div>
 
-            {/* HP Bar with delayed trailing ghost damage fill */}
             <div className="relative h-3 w-full bg-slate-950 border border-slate-800 rounded-xs overflow-hidden">
               <div
                 className="absolute inset-y-0 left-0 bg-amber-400/70 transition-none"
@@ -113,7 +119,6 @@ export const CombatHud: React.FC<CombatHudProps> = ({
               />
             </div>
 
-            {/* Stamina Bar */}
             <div className="mt-1.5 h-1.5 w-full bg-slate-950 rounded-xs overflow-hidden">
               <div
                 className="h-full bg-amber-400"
@@ -128,7 +133,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
             role="group"
             aria-label="Ganti senjata cepat"
           >
-            {WEAPON_LIST.map((w) => {
+            {weapons.map((w) => {
               const active = w.id === hud.playerWeapon;
               return (
                 <button
@@ -157,10 +162,41 @@ export const CombatHud: React.FC<CombatHudProps> = ({
           </div>
         </div>
 
-        {/* Center Match Clock & Combo Counter */}
-        <div className="hidden sm:flex flex-col items-center pt-1">
-          <span className="font-mono-num text-xs text-amber-100 bg-[#140d07]/75 px-2.5 py-0.5 rounded tracking-wider">
-            {Math.floor(hud.elapsedTime)}s
+        {/* Center Compact Pindah Tempat Bar + Match Clock & Combo Counter */}
+        <div className="hidden md:flex flex-col items-center gap-1 pt-0.5 pointer-events-auto">
+          <div
+            className="flex items-center gap-1 bg-[#140d07]/88 border border-amber-900/60 rounded-md p-1"
+            role="group"
+            aria-label="Pindah tempat cepat"
+          >
+            {LOCATION_LIST.map((loc) => {
+              const active = loc.id === hud.location;
+              return (
+                <button
+                  key={loc.id}
+                  type="button"
+                  tabIndex={-1}
+                  data-hud-location={loc.id}
+                  aria-pressed={active}
+                  title={`Pindah ke ${loc.name} [L]`}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onSelectLocation(loc.id);
+                  }}
+                  className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-amber-500 text-stone-950'
+                      : 'text-amber-200/85 hover:text-amber-50 hover:bg-amber-950/60'
+                  }`}
+                >
+                  <LocationIcon location={loc.id} className="w-3 h-3 shrink-0" />
+                  <span>{loc.shortName}</span>
+                </button>
+              );
+            })}
+          </div>
+          <span className="font-mono-num text-[11px] text-amber-100 bg-[#140d07]/75 px-2.5 py-0.5 rounded tracking-wider">
+            {Math.floor(hud.elapsedTime)}s · {activeLoc.shortName}
           </span>
           {hud.combo > 1 && (
             <span className="font-display text-lg font-bold text-amber-300 tracking-wide mt-0.5 drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]">
@@ -171,7 +207,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
 
         {/* Bot Plate + Square Utility Controls (Top-Right) */}
         <div className="flex items-start gap-2.5">
-          <div className="w-64 sm:w-80 bg-[#0a101f]/90 border border-rose-500/35 rounded-md p-3">
+          <div className="w-60 sm:w-76 bg-[#0a101f]/90 border border-rose-500/35 rounded-md p-3">
             <div className="flex items-baseline justify-between mb-1.5">
               <div className="flex items-baseline gap-2">
                 <span
@@ -183,8 +219,8 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 <span className="text-[11px] font-mono-num text-slate-400">{botStance}</span>
               </div>
               <div className="flex items-center gap-2">
-                <span className="font-display text-xs font-bold tracking-wider text-rose-300">
-                  SECUTOR
+                <span className="font-display text-xs font-bold tracking-wider text-rose-300 uppercase">
+                  {activeLoc.opponentName}
                 </span>
                 <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
                   <path d="M12 2L20 7V15L12 22L4 15V7L12 2Z" fill="#4c0519" stroke="#f43f5e" strokeWidth="2" />
@@ -212,7 +248,6 @@ export const CombatHud: React.FC<CombatHudProps> = ({
             </div>
           </div>
 
-          {/* Utility Icon Buttons */}
           <div className="flex flex-col sm:flex-row gap-1.5 pointer-events-auto">
             <button
               type="button"
@@ -272,8 +307,8 @@ export const CombatHud: React.FC<CombatHudProps> = ({
         </div>
       </div>
 
-      {/* Transient Combat Callouts (Non-blocking, Upper-Center) */}
-      <div className="fixed top-24 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 pointer-events-none">
+      {/* Transient Combat Callouts */}
+      <div className="fixed top-28 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 pointer-events-none">
         {callouts.map((c) => (
           <div
             key={c.id}
@@ -315,7 +350,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
         )}
 
         <div className="text-[11px] text-amber-100 bg-[#140d07]/80 px-3 py-1 rounded-md tracking-wide">
-          1–4 Senjata · A / D Move · Shift Dash · Space / Click Strike · E / Right-Click Parry · P Pause
+          L Pindah Tempat · 1–4 Senjata · A / D Move · Shift Dash · Space / Click Strike · E / Right-Click Parry · P Pause
         </div>
       </div>
     </div>
