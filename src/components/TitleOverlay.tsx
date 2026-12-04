@@ -1,9 +1,6 @@
 import React from 'react';
-import {
-  getCharactersForLocation,
-  getCharacterSpec,
-  type CharacterId,
-} from '../game/characters';
+import { getCharactersForLocation, getCharacterSpec, type CharacterId } from '../game/characters';
+import { DIFFICULTY_LIST, getDifficultySpec, type DifficultyId } from '../game/combatEngine';
 import { getLocationSpec, LOCATION_LIST, type LocationId } from '../game/locations';
 import { getWeaponsForLocation, getWeaponSpec, type WeaponId } from '../game/weapons';
 import { CharacterIcon } from './CharacterIcon';
@@ -13,6 +10,8 @@ import { WeaponIcon } from './WeaponIcon';
 interface TitleOverlayProps {
   selectedLocation: LocationId;
   onSelectLocation: (location: LocationId) => void;
+  selectedDifficulty: DifficultyId;
+  onSelectDifficulty: (difficulty: DifficultyId) => void;
   selectedCharacter: CharacterId;
   onSelectCharacter: (character: CharacterId) => void;
   selectedWeapon: WeaponId;
@@ -26,6 +25,8 @@ interface TitleOverlayProps {
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   selectedLocation,
   onSelectLocation,
+  selectedDifficulty,
+  onSelectDifficulty,
   selectedCharacter,
   onSelectCharacter,
   selectedWeapon,
@@ -36,6 +37,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onOpenAudit,
 }) => {
   const activeLoc = getLocationSpec(selectedLocation);
+  const activeDiff = getDifficultySpec(selectedDifficulty);
   const characters = getCharactersForLocation(selectedLocation);
   const weapons = getWeaponsForLocation(selectedLocation);
   const activeChar = getCharacterSpec(selectedCharacter);
@@ -204,6 +206,41 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             <span>DMG {effectiveDamage}</span>
             <span>Jarak {effectiveRange}m</span>
             <span>Gerak {speedPct}%</span>
+          </div>
+        </div>
+
+        {/* Step 3: Tingkat Kesulitan */}
+        <div className="mb-2.5 max-w-[396px]">
+          <div className="flex items-baseline justify-between mb-1">
+            <span className="text-[11px] font-mono-num uppercase tracking-wider text-amber-300 font-semibold">
+              Tingkat Kesulitan
+            </span>
+            <span className="text-[10px] font-mono-num text-amber-200/80 truncate ml-2">
+              HP Lawan {activeDiff.botMaxHp} · DMG {activeDiff.botDamage}
+            </span>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Pilih tingkat kesulitan">
+            {DIFFICULTY_LIST.map((d) => {
+              const isSelected = d.id === selectedDifficulty;
+              return (
+                <button
+                  key={d.id}
+                  type="button"
+                  data-difficulty={d.id}
+                  aria-pressed={isSelected}
+                  onClick={() => onSelectDifficulty(d.id)}
+                  className={`px-2 py-1.5 rounded-md border text-center transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                    isSelected
+                      ? d.id === 'brutal'
+                        ? 'bg-rose-950/95 border-rose-400 text-rose-100'
+                        : 'bg-[#2a190a]/95 border-amber-400 text-amber-50'
+                      : 'bg-[#170f08]/90 border-amber-900/65 text-amber-200/85 hover:border-amber-500/75 hover:text-amber-50'
+                  }`}
+                >
+                  <div className="font-display text-xs font-bold">{d.label}</div>
+                </button>
+              );
+            })}
           </div>
         </div>
 

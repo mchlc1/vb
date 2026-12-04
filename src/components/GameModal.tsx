@@ -1,6 +1,11 @@
 import React from 'react';
 import { getCharactersForLocation, type CharacterId } from '../game/characters';
-import { type GameScreenState, type MatchStats } from '../game/combatEngine';
+import {
+  DIFFICULTY_LIST,
+  type DifficultyId,
+  type GameScreenState,
+  type MatchStats,
+} from '../game/combatEngine';
 import { getLocationSpec, LOCATION_LIST, type LocationId } from '../game/locations';
 import { getWeaponsForLocation, type WeaponId } from '../game/weapons';
 import { CharacterIcon } from './CharacterIcon';
@@ -14,6 +19,8 @@ interface GameModalProps {
   stats: MatchStats;
   selectedLocation: LocationId;
   onSelectLocation: (location: LocationId) => void;
+  selectedDifficulty: DifficultyId;
+  onSelectDifficulty: (difficulty: DifficultyId) => void;
   selectedCharacter: CharacterId;
   onSelectCharacter: (character: CharacterId) => void;
   selectedWeapon: WeaponId;
@@ -30,6 +37,8 @@ export const GameModal: React.FC<GameModalProps> = ({
   stats,
   selectedLocation,
   onSelectLocation,
+  selectedDifficulty,
+  onSelectDifficulty,
   selectedCharacter,
   onSelectCharacter,
   selectedWeapon,
@@ -176,6 +185,34 @@ export const GameModal: React.FC<GameModalProps> = ({
                   >
                     <WeaponIcon weapon={w.id} className="w-4 h-4" />
                     <span className="truncate max-w-full">{w.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-[11px] font-mono-num text-amber-300/90 mb-1">
+              Tingkat Kesulitan
+            </div>
+            <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Tingkat kesulitan">
+              {DIFFICULTY_LIST.map((d) => {
+                const active = d.id === selectedDifficulty;
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onSelectDifficulty(d.id)}
+                    className={`py-1.5 px-2 rounded border text-[10px] font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? d.id === 'brutal'
+                          ? 'bg-rose-950 border-rose-400 text-rose-100'
+                          : 'bg-[#2a190a] border-amber-400 text-amber-100'
+                        : 'bg-[#060a14] border-slate-800 text-slate-300 hover:border-amber-500/70'
+                    }`}
+                  >
+                    {d.label} ({d.botMaxHp} HP)
                   </button>
                 );
               })}

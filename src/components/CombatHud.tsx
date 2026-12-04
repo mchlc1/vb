@@ -1,5 +1,5 @@
 import React from 'react';
-import { type CombatPhase } from '../game/combatEngine';
+import { getDifficultySpec, type CombatPhase, type DifficultyId } from '../game/combatEngine';
 import { getCharacterSpec, type CharacterId } from '../game/characters';
 import { getLocationSpec, LOCATION_LIST, type LocationId } from '../game/locations';
 import { type VisionStateSnapshot } from '../game/visionInput';
@@ -10,6 +10,7 @@ import { WeaponIcon } from './WeaponIcon';
 
 export interface HudSnapshot {
   location: LocationId;
+  difficulty: DifficultyId;
   playerCharacter: CharacterId;
   playerWeapon: WeaponId;
   playerHp: number;
@@ -19,6 +20,7 @@ export interface HudSnapshot {
   playerPhase: CombatPhase;
   playerGuarding: boolean;
   botHp: number;
+  botMaxHp: number;
   botGhostHp: number;
   botStamina: number;
   botPhase: CombatPhase;
@@ -74,11 +76,14 @@ export const CombatHud: React.FC<CombatHudProps> = ({
   const playerStance = getStanceLabel(hud.playerPhase, hud.playerGuarding);
   const botStance = getStanceLabel(hud.botPhase, hud.botGuarding);
   const activeLoc = getLocationSpec(hud.location);
+  const activeDiff = getDifficultySpec(hud.difficulty);
   const activeChar = getCharacterSpec(hud.playerCharacter);
   const activeWeapon = getWeaponSpec(hud.playerWeapon);
   const weapons = getWeaponsForLocation(hud.location);
   const hpPct = Math.max(0, Math.min(100, (hud.playerHp / Math.max(1, hud.playerMaxHp)) * 100));
   const ghostPct = Math.max(0, Math.min(100, (hud.playerGhostHp / Math.max(1, hud.playerMaxHp)) * 100));
+  const botHpPct = Math.max(0, Math.min(100, (hud.botHp / Math.max(1, hud.botMaxHp)) * 100));
+  const botGhostPct = Math.max(0, Math.min(100, (hud.botGhostHp / Math.max(1, hud.botMaxHp)) * 100));
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-4 md:p-6">
@@ -196,7 +201,10 @@ export const CombatHud: React.FC<CombatHudProps> = ({
             })}
           </div>
           <span className="font-mono-num text-[11px] text-amber-100 bg-[#140d07]/75 px-2.5 py-0.5 rounded tracking-wider">
-            {Math.floor(hud.elapsedTime)}s · {activeLoc.shortName}
+            {Math.floor(hud.elapsedTime)}s · {activeLoc.shortName} ·{' '}
+            <span className={hud.difficulty === 'brutal' ? 'text-rose-400 font-bold' : 'text-amber-300 font-bold'}>
+              {activeDiff.tag}
+            </span>
           </span>
           {hud.combo > 1 && (
             <span className="font-display text-lg font-bold text-amber-300 tracking-wide mt-0.5 drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]">
@@ -232,11 +240,11 @@ export const CombatHud: React.FC<CombatHudProps> = ({
             <div className="relative h-3 w-full bg-slate-950 border border-slate-800 rounded-xs overflow-hidden">
               <div
                 className="absolute inset-y-0 right-0 bg-amber-400/70 transition-none"
-                style={{ width: `${Math.max(0, Math.min(100, hud.botGhostHp))}%` }}
+                style={{ width: `${botGhostPct}%` }}
               />
               <div
                 className="absolute inset-y-0 right-0 bg-rose-500"
-                style={{ width: `${Math.max(0, Math.min(100, hud.botHp))}%` }}
+                style={{ width: `${botHpPct}%` }}
               />
             </div>
 

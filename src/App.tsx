@@ -11,10 +11,12 @@ import { TitleOverlay } from './components/TitleOverlay';
 import { mountArenaScene, type ArenaSceneHandle } from './game/arenaScene';
 import {
   createInitialDuelState,
+  setDuelDifficulty,
   setPlayerCharacter,
   setPlayerLocation,
   setPlayerWeapon,
   stepDuelSimulation,
+  type DifficultyId,
   type DuelState,
   type GameScreenState,
   type MatchStats,
@@ -40,6 +42,7 @@ function getInitialScreen(): GameScreenState {
 function buildHudSnapshot(state: DuelState): HudSnapshot {
   return {
     location: state.location,
+    difficulty: state.difficulty,
     playerCharacter: state.player.character,
     playerWeapon: state.player.weapon,
     playerHp: state.player.hp,
@@ -49,6 +52,7 @@ function buildHudSnapshot(state: DuelState): HudSnapshot {
     playerPhase: state.player.phase,
     playerGuarding: state.player.isGuarding,
     botHp: state.bot.hp,
+    botMaxHp: state.bot.maxHp,
     botGhostHp: state.bot.ghostHp,
     botStamina: state.bot.stamina,
     botPhase: state.bot.phase,
@@ -64,7 +68,9 @@ export default function App() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const pipCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const duelRef = useRef<DuelState>(createInitialDuelState(initialScreen));
+  const duelRef = useRef<DuelState>(
+    createInitialDuelState(initialScreen, 'gladius', 'gladius', 'murmillo', 'colosseum', 'hard')
+  );
   const arenaRef = useRef<ArenaSceneHandle | null>(null);
   const sfxRef = useRef<SoundFX>(new SoundFX());
   const visionRef = useRef<VisionController>(new VisionController());
@@ -80,6 +86,7 @@ export default function App() {
 
   const [screen, setScreen] = useState<GameScreenState>(initialScreen);
   const [selectedLocation, setSelectedLocation] = useState<LocationId>('colosseum');
+  const [selectedDifficulty, setSelectedDifficulty] = useState<DifficultyId>('hard');
   const [selectedCharacter, setSelectedCharacter] = useState<CharacterId>('murmillo');
   const [selectedWeapon, setSelectedWeapon] = useState<WeaponId>('gladius');
   const [showAudit, setShowAudit] = useState(false);
@@ -119,6 +126,8 @@ export default function App() {
   visionEnabledRef.current = visionEnabled;
   const selectedLocationRef = useRef(selectedLocation);
   selectedLocationRef.current = selectedLocation;
+  const selectedDifficultyRef = useRef(selectedDifficulty);
+  selectedDifficultyRef.current = selectedDifficulty;
   const selectedCharacterRef = useRef(selectedCharacter);
   selectedCharacterRef.current = selectedCharacter;
   const selectedWeaponRef = useRef(selectedWeapon);
@@ -185,6 +194,13 @@ export default function App() {
     }
   }, []);
 
+  const handleSelectDifficulty = useCallback((difficulty: DifficultyId) => {
+    setSelectedDifficulty(difficulty);
+    selectedDifficultyRef.current = difficulty;
+    setDuelDifficulty(duelRef.current, difficulty);
+    setHud(buildHudSnapshot(duelRef.current));
+  }, []);
+
   const handleSelectWeapon = useCallback((weapon: WeaponId) => {
     setSelectedWeapon(weapon);
     selectedWeaponRef.current = weapon;
@@ -208,7 +224,8 @@ export default function App() {
       selectedWeaponRef.current,
       'gladius',
       selectedCharacterRef.current,
-      selectedLocationRef.current
+      selectedLocationRef.current,
+      selectedDifficultyRef.current
     );
     duelRef.current = fresh;
     setHud(buildHudSnapshot(fresh));
@@ -226,7 +243,8 @@ export default function App() {
       selectedWeaponRef.current,
       'gladius',
       selectedCharacterRef.current,
-      selectedLocationRef.current
+      selectedLocationRef.current,
+      selectedDifficultyRef.current
     );
     duelRef.current = fresh;
     setHud(buildHudSnapshot(fresh));
@@ -543,6 +561,8 @@ export default function App() {
         <TitleOverlay
           selectedLocation={selectedLocation}
           onSelectLocation={handleSelectLocation}
+          selectedDifficulty={selectedDifficulty}
+          onSelectDifficulty={handleSelectDifficulty}
           selectedCharacter={selectedCharacter}
           onSelectCharacter={handleSelectCharacter}
           selectedWeapon={selectedWeapon}
@@ -579,6 +599,8 @@ export default function App() {
           stats={endStats.stats}
           selectedLocation={selectedLocation}
           onSelectLocation={handleSelectLocation}
+          selectedDifficulty={selectedDifficulty}
+          onSelectDifficulty={handleSelectDifficulty}
           selectedCharacter={selectedCharacter}
           onSelectCharacter={handleSelectCharacter}
           selectedWeapon={selectedWeapon}

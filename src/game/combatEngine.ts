@@ -78,9 +78,98 @@ export interface BotAiState {
   lungeActive: boolean;
 }
 
+export type DifficultyId = 'normal' | 'hard' | 'brutal';
+
+export interface DifficultySpec {
+  id: DifficultyId;
+  label: string;
+  tag: string;
+  summary: string;
+  botMaxHp: number;
+  botDamage: number;
+  botWindupMult: number;
+  botRecoveryMult: number;
+  botDecisionMult: number;
+  botMoveSpeed: number;
+  botStaminaRegen: number;
+  botGuardChance: number;
+  botParryChance: number;
+  botDashChance: number;
+  botFollowUpChance: number;
+  playerParryWindowMult: number;
+}
+
+export const DIFFICULTY_SPECS: Record<DifficultyId, DifficultySpec> = {
+  normal: {
+    id: 'normal',
+    label: 'Normal',
+    tag: 'NORMAL',
+    summary: 'Lawan standar · Celah serangan jelas',
+    botMaxHp: 100,
+    botDamage: 15,
+    botWindupMult: 0.92,
+    botRecoveryMult: 0.92,
+    botDecisionMult: 0.85,
+    botMoveSpeed: 4.8,
+    botStaminaRegen: 24,
+    botGuardChance: 0.42,
+    botParryChance: 0,
+    botDashChance: 0.14,
+    botFollowUpChance: 0.22,
+    playerParryWindowMult: 1.0,
+  },
+  hard: {
+    id: 'hard',
+    label: 'Keras',
+    tag: 'KERAS',
+    summary: 'Lawan agresif · Sering menangkis & dash',
+    botMaxHp: 135,
+    botDamage: 20,
+    botWindupMult: 0.68,
+    botRecoveryMult: 0.72,
+    botDecisionMult: 0.52,
+    botMoveSpeed: 5.9,
+    botStaminaRegen: 32,
+    botGuardChance: 0.64,
+    botParryChance: 0.24,
+    botDashChance: 0.44,
+    botFollowUpChance: 0.58,
+    playerParryWindowMult: 0.82,
+  },
+  brutal: {
+    id: 'brutal',
+    label: 'Ganas',
+    tag: 'GANAS',
+    summary: 'Ahli duel · Refleks kilat & kombo beruntun',
+    botMaxHp: 165,
+    botDamage: 25,
+    botWindupMult: 0.55,
+    botRecoveryMult: 0.56,
+    botDecisionMult: 0.36,
+    botMoveSpeed: 6.7,
+    botStaminaRegen: 40,
+    botGuardChance: 0.78,
+    botParryChance: 0.38,
+    botDashChance: 0.64,
+    botFollowUpChance: 0.8,
+    playerParryWindowMult: 0.68,
+  },
+};
+
+export const DIFFICULTY_LIST: DifficultySpec[] = [
+  DIFFICULTY_SPECS.normal,
+  DIFFICULTY_SPECS.hard,
+  DIFFICULTY_SPECS.brutal,
+];
+
+export function getDifficultySpec(id: DifficultyId): DifficultySpec {
+  return DIFFICULTY_SPECS[id];
+}
+
 export interface DuelState {
   screen: GameScreenState;
   location: LocationId;
+  difficulty: DifficultyId;
   player: FighterState;
   bot: FighterState;
   botAi: BotAiState;
@@ -118,9 +207,10 @@ function createFighter(
   id: 'player' | 'bot',
   x: number,
   weapon: WeaponId = 'gladius',
-  character: CharacterId = 'murmillo'
+  character: CharacterId = 'murmillo',
+  botMaxHp = 100
 ): FighterState {
-  const maxHp = id === 'player' ? getCharacterSpec(character).maxHp : 100;
+  const maxHp = id === 'player' ? getCharacterSpec(character).maxHp : botMaxHp;
   return {
     id,
     character,
@@ -152,7 +242,8 @@ export function createInitialDuelState(
   playerWeapon: WeaponId = 'gladius',
   botWeapon: WeaponId = 'gladius',
   playerCharacter: CharacterId = 'murmillo',
-  location: LocationId = 'colosseum'
+  location: LocationId = 'colosseum',
+  difficulty: DifficultyId = 'normal'
 ): DuelState {
   const majapahit = isMajapahitLocation(location);
   const resolvedBotWeapon: WeaponId =
@@ -162,15 +253,17 @@ export function createInitialDuelState(
         : 'pedang'
       : botWeapon;
   const resolvedBotChar: CharacterId = majapahit ? 'jawa_prajurit' : 'murmillo';
+  const diffSpec = getDifficultySpec(difficulty);
 
   return {
     screen,
     location,
+    difficulty,
     player: createFighter('player', -2.3, playerWeapon, playerCharacter),
-    bot: createFighter('bot', 2.3, resolvedBotWeapon, resolvedBotChar),
+    bot: createFighter('bot', 2.3, resolvedBotWeapon, resolvedBotChar, diffSpec.botMaxHp),
     botAi: {
       policy: 'RUSHER',
-      decisionTimer: 0.45,
+      decisionTimer: 0.45 * diffSpec.botDecisionMult,
       lungeActive: false,
     },
     stats: {
@@ -262,6 +355,23 @@ export function setPlayerLocation(
   };
 }
 
+export function setDuelDifficulty(state: DuelState, difficulty: DifficultyId): DifficultySpec {
+  const spec = getDifficultySpec(difficulty);
+  const prevMax = Math.max(1, state.bot.maxHp);
+  const ratio = state.bot.hp / prevMax;
+  state.difficulty = difficulty;
+  state.bot.maxHp = spec.botMaxHp;
+  if (state.screen === 'title') {
+    state.bot.hp = spec.botMaxHp;
+    state.bot.ghostHp = spec.botMaxHp;
+  } else {
+    state.bot.hp = Math.max(1, Math.min(spec.botMaxHp, Math.round(spec.botMaxHp * ratio)));
+    state.bot.ghostHp = state.bot.hp;
+  }
+  state.botAi.decisionTimer = Math.min(state.botAi.decisionTimer, 0.25 * spec.botDecisionMult);
+  return spec;
+}
+
 export function clampDeltaTime(rawDt: number): number {
   if (!Number.isFinite(rawDt) || rawDt <= 0) return 0;
   return Math.min(rawDt, 0.05);
@@ -343,8 +453,13 @@ function resolveStrikeImpact(
   }
 
   // Defender is guarding: check Perfect Parry vs Standard Block
+  const diffSpec = getDifficultySpec(state.difficulty);
   const defenderChar = defender.id === 'player' ? getCharacterSpec(defender.character) : null;
-  const parryWindow = PERFECT_PARRY_WINDOW + (defenderChar?.parryWindowBonus ?? 0);
+  const parryWindow =
+    defender.id === 'player'
+      ? (PERFECT_PARRY_WINDOW + (defenderChar?.parryWindowBonus ?? 0)) *
+        diffSpec.playerParryWindowMult
+      : PERFECT_PARRY_WINDOW * 0.72;
 
   if (defender.isGuarding && defender.phase !== 'STUNNED' && defender.phase !== 'KO') {
     if (defender.guardTimer <= parryWindow) {
@@ -364,6 +479,9 @@ function resolveStrikeImpact(
         state.stats.currentCombo += 1;
         state.stats.maxCombo = Math.max(state.stats.maxCombo, state.stats.currentCombo);
         state.stats.comboResetTimer = 3.2;
+      } else {
+        // Bot punishes immediately after parrying the player
+        state.botAi.decisionTimer = 0.08;
       }
 
       state.events.push({
@@ -456,77 +574,166 @@ function updateBotAi(state: DuelState, dt: number) {
   const { bot, player, botAi } = state;
   if (bot.phase === 'KO' || bot.phase === 'STUNNED') return;
 
+  const diff = getDifficultySpec(state.difficulty);
+  const botWeapon = getWeaponSpec(bot.weapon);
+  const botStrikeRange = Math.max(STRIKE_RANGE, botWeapon.strikeRange);
+  const playerReach =
+    getWeaponSpec(player.weapon).strikeRange + getCharacterSpec(player.character).rangeBonus;
   const dist = Math.abs(bot.x - player.x);
+
+  if (bot.isGuarding) {
+    bot.guardTimer += dt;
+  }
+
+  // Aggressive combo follow-up right inside late RECOVERY on harder difficulties
+  if (
+    bot.phase === 'RECOVERY' &&
+    getPhaseProgress(bot) >= 0.56 &&
+    dist <= botStrikeRange + 0.25 &&
+    bot.stamina >= 24 &&
+    botAi.decisionTimer <= 0.14 &&
+    Math.random() < diff.botFollowUpChance
+  ) {
+    const windup = BOT_WINDUP_DURATION * diff.botWindupMult * 0.88;
+    if (startAttack(bot, windup, player.phase === 'STUNNED', 12)) {
+      bot.vx = -3.8;
+      state.events.push({
+        type: 'BOT_TELEGRAPH',
+        x: bot.x,
+        y: 1.65,
+      });
+      botAi.decisionTimer = 0.62 * diff.botDecisionMult;
+      return;
+    }
+  }
+
+  // Fast punish when player whiffs / enters vulnerable recovery or stun
+  const playerVulnerable =
+    (player.phase === 'RECOVERY' || player.phase === 'STUNNED') && dist <= botStrikeRange + 0.45;
+  if (
+    bot.phase === 'IDLE' &&
+    playerVulnerable &&
+    botAi.decisionTimer > 0.08 &&
+    diff.id !== 'normal'
+  ) {
+    botAi.decisionTimer = Math.min(botAi.decisionTimer, 0.06);
+  }
+
+  // Fast reactive defense if player winds up inside striking range
+  if (
+    bot.phase === 'IDLE' &&
+    !bot.isGuarding &&
+    state.stats.elapsedTime > 0.7 &&
+    (player.phase === 'WINDUP' || player.phase === 'ACTIVE') &&
+    dist <= playerReach + 0.35 &&
+    botAi.decisionTimer > 0.08
+  ) {
+    botAi.decisionTimer = Math.min(botAi.decisionTimer, 0.05 * diff.botDecisionMult);
+  }
+
   botAi.decisionTimer -= dt;
 
-  // Dynamic policy shifts
+  // Dynamic tactical policy shifts
   if (botAi.decisionTimer <= 0) {
     bot.isGuarding = false;
     botAi.lungeActive = false;
 
-    if (dist > 3.1) {
-      botAi.policy = 'RUSHER';
-      botAi.decisionTimer = 0.55;
-    } else if (
-      state.stats.elapsedTime > 1.5 &&
+    if (
+      state.stats.elapsedTime > 0.7 &&
       (player.phase === 'WINDUP' || player.phase === 'ACTIVE') &&
-      !bot.isGuarding
+      dist <= playerReach + 0.35
     ) {
-      // Counter tactician raises shield or steps back (fair probability, not instant auto-parry on frame 1)
-      if (bot.stamina >= 20 && Math.random() < 0.35) {
+      // Tactical defense: timed parry, block, or evasive back-dash
+      const defenseRoll = Math.random();
+      if (bot.stamina >= 18 && defenseRoll < diff.botGuardChance) {
         botAi.policy = 'COUNTER';
         bot.isGuarding = true;
-        bot.guardTimer = PERFECT_PARRY_WINDOW + 0.02; // Standard block when reacting late, fair to player
-        botAi.decisionTimer = 0.58;
+        // Harder difficulties can time a fresh shield parry instead of late block
+        bot.guardTimer =
+          Math.random() < diff.botParryChance ? 0 : PERFECT_PARRY_WINDOW * 0.72 + 0.03;
+        botAi.decisionTimer = 0.46 * diff.botDecisionMult;
+      } else if (
+        bot.dashCooldown <= 0 &&
+        bot.stamina >= 22 &&
+        Math.random() < diff.botDashChance
+      ) {
+        botAi.policy = 'FEINT';
+        bot.stamina -= 22;
+        bot.dashCooldown = 0.65;
+        bot.invulnTimer = 0.14;
+        bot.vx = 11.2;
+        botAi.decisionTimer = 0.32 * diff.botDecisionMult;
+        state.events.push({ type: 'DASH', x: bot.x, y: 0.9 });
       } else {
         botAi.policy = 'FEINT';
-        bot.vx = 4.6; // quick backstep
-        botAi.decisionTimer = 0.38;
+        bot.vx = 4.9;
+        botAi.decisionTimer = 0.34 * diff.botDecisionMult;
       }
-    } else if (dist <= STRIKE_RANGE - 0.15) {
+    } else if (dist > botStrikeRange + 0.85) {
+      // Gap-closing dash or sprint rush
+      botAi.policy = 'RUSHER';
+      if (
+        bot.dashCooldown <= 0 &&
+        bot.stamina >= 28 &&
+        Math.random() < diff.botDashChance
+      ) {
+        bot.stamina -= 22;
+        bot.dashCooldown = 0.7;
+        bot.invulnTimer = 0.12;
+        bot.vx = -11.4;
+        state.events.push({ type: 'DASH', x: bot.x, y: 0.9 });
+        botAi.decisionTimer = 0.28 * diff.botDecisionMult;
+      } else {
+        botAi.decisionTimer = 0.45 * diff.botDecisionMult;
+      }
+    } else if (dist <= botStrikeRange - 0.1) {
       const roll = Math.random();
-      if (roll < 0.58) {
+      const punishBias = playerVulnerable ? 0.84 : 0.62;
+      if (roll < punishBias) {
         botAi.policy = 'RUSHER';
-        if (startAttack(bot, BOT_WINDUP_DURATION, false)) {
+        const windup = BOT_WINDUP_DURATION * diff.botWindupMult;
+        if (startAttack(bot, windup, player.phase === 'STUNNED', 13)) {
+          if (dist > 1.7) bot.vx = -3.4;
           state.events.push({
             type: 'BOT_TELEGRAPH',
             x: bot.x,
             y: 1.65,
           });
         }
-        botAi.decisionTimer = 0.85;
-      } else if (roll < 0.82) {
+        botAi.decisionTimer = 0.72 * diff.botDecisionMult;
+      } else if (roll < punishBias + 0.22) {
         botAi.policy = 'COUNTER';
         bot.isGuarding = true;
         bot.guardTimer = 0;
-        botAi.decisionTimer = 0.65;
+        botAi.decisionTimer = 0.52 * diff.botDecisionMult;
       } else {
         botAi.policy = 'FEINT';
-        bot.vx = 4.2;
-        botAi.decisionTimer = 0.45;
+        bot.vx = 4.6;
+        botAi.decisionTimer = 0.36 * diff.botDecisionMult;
       }
     } else {
       // Mid-range lunge strike
       botAi.policy = 'FEINT';
       botAi.lungeActive = true;
-      if (startAttack(bot, BOT_WINDUP_DURATION * 1.05, false)) {
-        bot.vx = -4.6;
+      const windup = BOT_WINDUP_DURATION * diff.botWindupMult * 1.02;
+      if (startAttack(bot, windup, false, 14)) {
+        bot.vx = -5.4;
         state.events.push({
           type: 'BOT_TELEGRAPH',
           x: bot.x,
           y: 1.65,
         });
       }
-      botAi.decisionTimer = 0.9;
+      botAi.decisionTimer = 0.74 * diff.botDecisionMult;
     }
   }
 
   // Policy locomotion when idle
   if (bot.phase === 'IDLE' && !bot.isGuarding) {
-    if (botAi.policy === 'RUSHER' && dist > 1.85) {
-      bot.vx += (-4.6 - bot.vx) * (1 - Math.exp(-10 * dt));
-    } else if (botAi.policy === 'FEINT' && dist < 2.9 && !botAi.lungeActive) {
-      bot.vx += (2.4 - bot.vx) * (1 - Math.exp(-8 * dt));
+    if (botAi.policy === 'RUSHER' && dist > 1.75) {
+      bot.vx += (-diff.botMoveSpeed - bot.vx) * (1 - Math.exp(-11 * dt));
+    } else if (botAi.policy === 'FEINT' && dist < 2.85 && !botAi.lungeActive) {
+      bot.vx += (2.8 - bot.vx) * (1 - Math.exp(-8 * dt));
     }
   }
 }
@@ -577,11 +784,13 @@ export function stepDuelSimulation(
 
   const { player, bot } = state;
   const playerChar = getCharacterSpec(player.character);
+  const diffSpec = getDifficultySpec(state.difficulty);
 
   // Cooldowns & Stamina regen
   player.invulnTimer = Math.max(0, player.invulnTimer - dt);
   bot.invulnTimer = Math.max(0, bot.invulnTimer - dt);
   player.dashCooldown = Math.max(0, player.dashCooldown - dt);
+  bot.dashCooldown = Math.max(0, bot.dashCooldown - dt);
   player.attackBufferTimer = Math.max(0, player.attackBufferTimer - dt);
 
   const staminaEraMult = isMajapahitLocation(state.location) ? 0.88 : 1.0;
@@ -593,7 +802,10 @@ export function stepDuelSimulation(
     );
   }
   if (bot.phase === 'IDLE' && !bot.isGuarding) {
-    bot.stamina = Math.min(bot.maxStamina, bot.stamina + 22 * staminaEraMult * dt);
+    bot.stamina = Math.min(
+      bot.maxStamina,
+      bot.stamina + diffSpec.botStaminaRegen * staminaEraMult * dt
+    );
   }
 
   // Input buffering for Player attack
@@ -693,9 +905,15 @@ export function stepDuelSimulation(
       state.events.push({ type: 'PLAYER_SWING', x: player.x + 0.8, y: 1.4 });
     }
   );
-  advanceFighterPhase(bot, dt, BOT_ACTIVE_DURATION, BOT_RECOVERY_DURATION, () => {
-    state.events.push({ type: 'BOT_SWING', x: bot.x - 0.8, y: 1.4 });
-  });
+  advanceFighterPhase(
+    bot,
+    dt,
+    BOT_ACTIVE_DURATION,
+    BOT_RECOVERY_DURATION * diffSpec.botRecoveryMult,
+    () => {
+      state.events.push({ type: 'BOT_SWING', x: bot.x - 0.8, y: 1.4 });
+    }
+  );
 
   // Resolve Hitboxes strictly inside ACTIVE phase peak!
   resolveStrikeImpact(
@@ -705,7 +923,8 @@ export function stepDuelSimulation(
     Math.round(playerWeapon.damage * playerChar.damageMult),
     playerWeapon.strikeRange + playerChar.rangeBonus
   );
-  resolveStrikeImpact(state, bot, player, 14, STRIKE_RANGE);
+  const botStrikeRange = Math.max(STRIKE_RANGE, getWeaponSpec(bot.weapon).strikeRange);
+  resolveStrikeImpact(state, bot, player, diffSpec.botDamage, botStrikeRange);
 
   // Integrate Positions & Enforce Arena Bounds + Minimum Duelist Spacing
   const prevPx = player.x;

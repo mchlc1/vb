@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BOT_WINDUP_DURATION,
+  DIFFICULTY_SPECS,
   PLAYER_ACTIVE_DURATION,
   PLAYER_WINDUP_DURATION,
   clampDeltaTime,
   createInitialDuelState,
+  setDuelDifficulty,
   setPlayerCharacter,
   setPlayerLocation,
   setPlayerWeapon,
@@ -265,4 +267,42 @@ test('setPlayerLocation switches era rosters cleanly and supports Javanese Keris
     100 - Math.round(GLADIATOR_WEAPONS.tombak.damage * GLADIATOR_CHARACTERS.jawa_prajurit.damageMult)
   );
 });
+
+test('Hard (Keras) and Brutal (Ganas) difficulties scale bot HP, damage, windup speed, and tighten player parry window', () => {
+  const titleState = createInitialDuelState('title', 'gladius', 'gladius', 'murmillo', 'colosseum', 'hard');
+  assert.equal(titleState.difficulty, 'hard');
+  assert.equal(titleState.bot.maxHp, DIFFICULTY_SPECS.hard.botMaxHp);
+  assert.equal(titleState.bot.hp, DIFFICULTY_SPECS.hard.botMaxHp);
+
+  setDuelDifficulty(titleState, 'brutal');
+  assert.equal(titleState.difficulty, 'brutal');
+  assert.equal(titleState.bot.maxHp, DIFFICULTY_SPECS.brutal.botMaxHp);
+  assert.equal(titleState.bot.hp, DIFFICULTY_SPECS.brutal.botMaxHp);
+
+  // Brutal bot deals 25 damage (vs 15 on Normal)
+  const brutalHit = createInitialDuelState('playing', 'gladius', 'gladius', 'murmillo', 'colosseum', 'brutal');
+  brutalHit.player.x = 0;
+  brutalHit.bot.x = 1.7;
+  brutalHit.bot.phase = 'ACTIVE';
+  brutalHit.bot.phaseTimer = 0.04;
+  brutalHit.bot.phaseDuration = 0.11;
+  brutalHit.bot.hasRegisteredHit = false;
+  stepDuelSimulation(brutalHit, 0.016, idleInputs);
+  assert.equal(brutalHit.player.hp, brutalHit.player.maxHp - DIFFICULTY_SPECS.brutal.botDamage);
+
+  // Tighter player parry window on Brutal: guardTimer 0.28s blocks instead of parrying (Normal Murmillo parries up to 0.34s)
+  const parryTest = createInitialDuelState('playing', 'gladius', 'gladius', 'murmillo', 'colosseum', 'brutal');
+  parryTest.player.x = 0;
+  parryTest.bot.x = 1.7;
+  parryTest.player.isGuarding = true;
+  parryTest.player.guardTimer = 0.28; // > (0.26 + 0.08) * 0.68 = 0.2312s
+  parryTest.bot.phase = 'ACTIVE';
+  parryTest.bot.phaseTimer = 0.04;
+  parryTest.bot.phaseDuration = 0.11;
+  parryTest.bot.hasRegisteredHit = false;
+  stepDuelSimulation(parryTest, 0.016, { ...idleInputs, guardHeld: true });
+  assert.ok(parryTest.events.some((e) => e.type === 'CLASH_BLOCK'));
+  assert.equal(parryTest.stats.perfectParries, 0);
+});
+
 
