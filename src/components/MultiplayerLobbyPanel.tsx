@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { getCharactersForLocation, getCharacterSpec, type CharacterId } from '../game/characters';
 import { getLocationSpec, LOCATION_LIST, type LocationId } from '../game/locations';
-import { type WsConnectionStatus } from '../game/multiplayerClient';
+import { type TransportMode, type WsConnectionStatus } from '../game/multiplayerClient';
 import {
   type LobbyPlayerInfo,
   type PlayerSlotNumber,
@@ -15,6 +15,8 @@ import { WeaponIcon } from './WeaponIcon';
 
 interface MultiplayerLobbyPanelProps {
   wsStatus: WsConnectionStatus;
+  transportMode: TransportMode;
+  mpBusy: boolean;
   playerName: string;
   onChangeName: (name: string) => void;
   room: RoomSnapshot | null;
@@ -97,6 +99,8 @@ const SlotCard: React.FC<{
 
 export const MultiplayerLobbyPanel: React.FC<MultiplayerLobbyPanelProps> = ({
   wsStatus,
+  transportMode,
+  mpBusy,
   playerName,
   onChangeName,
   room,
@@ -310,7 +314,7 @@ export const MultiplayerLobbyPanel: React.FC<MultiplayerLobbyPanelProps> = ({
       <div className="bg-[#170f08]/95 border border-amber-900/70 rounded-md p-2.5 space-y-2">
         <div className="flex items-center justify-between text-[10px] font-mono-num">
           <span className="uppercase tracking-wider text-amber-300 font-semibold">
-            Lobby PvP Real-Time
+            {transportMode === 'p2p' ? 'Lobby PvP P2P' : 'Lobby PvP Real-Time'}
           </span>
           <span
             data-testid="mp-ws-status"
@@ -323,7 +327,9 @@ export const MultiplayerLobbyPanel: React.FC<MultiplayerLobbyPanelProps> = ({
             }
           >
             {wsStatus === 'connected'
-              ? 'Server Terhubung'
+              ? transportMode === 'p2p'
+                ? 'P2P Terhubung'
+                : 'Server Terhubung'
               : wsStatus === 'connecting'
               ? 'Menghubungkan...'
               : 'Terputus'}
@@ -355,23 +361,27 @@ export const MultiplayerLobbyPanel: React.FC<MultiplayerLobbyPanelProps> = ({
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className={transportMode === 'p2p' ? 'grid grid-cols-1' : 'grid grid-cols-2 gap-2'}>
           <button
             type="button"
             data-testid="mp-create-room"
+            disabled={mpBusy}
             onClick={onCreateRoom}
-            className="py-2 px-3 rounded-md bg-amber-500 hover:bg-amber-400 text-stone-950 font-display font-bold text-xs tracking-wide cursor-pointer"
+            className="py-2 px-3 rounded-md bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-stone-950 font-display font-bold text-xs tracking-wide cursor-pointer disabled:cursor-wait"
           >
-            Buat Room
+            {mpBusy ? 'Menyiapkan Room...' : 'Buat Room'}
           </button>
-          <button
-            type="button"
-            data-testid="mp-quickmatch"
-            onClick={onQuickMatch}
-            className="py-2 px-3 rounded-md border border-amber-500/70 bg-[#2a190a] hover:border-amber-400 text-amber-100 font-display font-bold text-xs tracking-wide cursor-pointer"
-          >
-            Cari Lawan
-          </button>
+          {transportMode !== 'p2p' && (
+            <button
+              type="button"
+              data-testid="mp-quickmatch"
+              disabled={mpBusy}
+              onClick={onQuickMatch}
+              className="py-2 px-3 rounded-md border border-amber-500/70 bg-[#2a190a] hover:border-amber-400 disabled:opacity-60 text-amber-100 font-display font-bold text-xs tracking-wide cursor-pointer disabled:cursor-wait"
+            >
+              Cari Lawan
+            </button>
+          )}
         </div>
       </div>
 
@@ -379,7 +389,7 @@ export const MultiplayerLobbyPanel: React.FC<MultiplayerLobbyPanelProps> = ({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (joinCode.trim()) onJoinRoom(joinCode.trim());
+          if (joinCode.trim() && !mpBusy) onJoinRoom(joinCode.trim());
         }}
         className="flex gap-1.5"
       >
@@ -399,66 +409,75 @@ export const MultiplayerLobbyPanel: React.FC<MultiplayerLobbyPanelProps> = ({
         <button
           type="submit"
           data-testid="mp-join-room-btn"
-          disabled={!joinCode.trim()}
+          disabled={!joinCode.trim() || mpBusy}
           className="px-3.5 py-1.5 rounded-md bg-cyan-500 hover:bg-cyan-400 disabled:opacity-45 text-slate-950 font-display font-bold text-xs cursor-pointer disabled:cursor-not-allowed"
         >
-          Gabung
+          {mpBusy ? '...' : 'Gabung'}
         </button>
       </form>
 
-      {/* Live Public Rooms List */}
-      <div className="bg-[#170f08]/92 border border-amber-900/65 rounded-md p-2.5">
-        <div className="flex items-center justify-between mb-1.5">
-          <span className="text-[10px] font-mono-num uppercase tracking-wider text-amber-300 font-semibold">
-            Room Terbuka ({publicRooms.length})
-          </span>
-          <button
-            type="button"
-            onClick={onRefreshRooms}
-            className="text-[10px] font-mono-num text-amber-300/80 hover:text-amber-200 cursor-pointer"
-          >
-            Segarkan
-          </button>
+      {/* Live Public Rooms List (WS) or P2P Invite Guide (Netlify Static) */}
+      {transportMode === 'p2p' ? (
+        <div
+          data-testid="mp-p2p-guide"
+          className="bg-[#170f08]/92 border border-cyan-500/35 rounded-md p-2.5 text-[11px] text-amber-100/85 leading-relaxed"
+        >
+          Hosting statis terdeteksi (mode <span className="text-cyan-300 font-semibold">WebRTC P2P</span>): klik <span className="text-amber-300 font-semibold">Buat Room</span> lalu bagikan <span className="text-amber-300 font-semibold">Kode Room / Salin Link</span> ke lawan agar bisa bergabung langsung.
         </div>
+      ) : (
+        <div className="bg-[#170f08]/92 border border-amber-900/65 rounded-md p-2.5">
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-[10px] font-mono-num uppercase tracking-wider text-amber-300 font-semibold">
+              Room Terbuka ({publicRooms.length})
+            </span>
+            <button
+              type="button"
+              onClick={onRefreshRooms}
+              className="text-[10px] font-mono-num text-amber-300/80 hover:text-amber-200 cursor-pointer"
+            >
+              Segarkan
+            </button>
+          </div>
 
-        {publicRooms.length === 0 ? (
-          <div className="text-[11px] text-amber-200/65 py-1.5">
-            Belum ada room menunggu. Klik &quot;Buat Room&quot; atau &quot;Cari Lawan&quot;.
-          </div>
-        ) : (
-          <div className="space-y-1.5 max-h-28 overflow-y-auto pr-0.5">
-            {publicRooms.map((r) => {
-              const locSpec = getLocationSpec(r.location);
-              return (
-                <div
-                  key={r.code}
-                  className="flex items-center justify-between gap-2 px-2 py-1.5 rounded bg-[#100904] border border-amber-900/50"
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-amber-100 truncate">
-                      {r.hostName}{' '}
-                      <span className="font-mono-num text-[10px] text-amber-400">
-                        #{r.code}
-                      </span>
-                    </div>
-                    <div className="text-[10px] text-amber-200/70 truncate">
-                      {locSpec.shortName} · 1/2 Pemain
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    data-join-room={r.code}
-                    onClick={() => onJoinRoom(r.code)}
-                    className="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-stone-950 font-display font-bold text-[11px] shrink-0 cursor-pointer"
+          {publicRooms.length === 0 ? (
+            <div className="text-[11px] text-amber-200/65 py-1.5">
+              Belum ada room menunggu. Klik &quot;Buat Room&quot; atau &quot;Cari Lawan&quot;.
+            </div>
+          ) : (
+            <div className="space-y-1.5 max-h-28 overflow-y-auto pr-0.5">
+              {publicRooms.map((r) => {
+                const locSpec = getLocationSpec(r.location);
+                return (
+                  <div
+                    key={r.code}
+                    className="flex items-center justify-between gap-2 px-2 py-1.5 rounded bg-[#100904] border border-amber-900/50"
                   >
-                    Gabung
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-amber-100 truncate">
+                        {r.hostName}{' '}
+                        <span className="font-mono-num text-[10px] text-amber-400">
+                          #{r.code}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-amber-200/70 truncate">
+                        {locSpec.shortName} · 1/2 Pemain
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      data-join-room={r.code}
+                      onClick={() => onJoinRoom(r.code)}
+                      className="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-stone-950 font-display font-bold text-[11px] shrink-0 cursor-pointer"
+                    >
+                      Gabung
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

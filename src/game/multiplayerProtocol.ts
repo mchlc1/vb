@@ -65,6 +65,7 @@ export type ClientWsMessage =
       location: LocationId;
       character: CharacterId;
       weapon: WeaponId;
+      preferredCode?: string;
     }
   | {
       type: 'room:join';

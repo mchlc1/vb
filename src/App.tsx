@@ -33,7 +33,11 @@ import {
   isMajapahitLocation,
   type LocationId,
 } from './game/locations';
-import { MultiplayerClient, type WsConnectionStatus } from './game/multiplayerClient';
+import {
+  MultiplayerClient,
+  type TransportMode,
+  type WsConnectionStatus,
+} from './game/multiplayerClient';
 import {
   type PlayerSlotNumber,
   type PublicRoomSummary,
@@ -186,6 +190,8 @@ export default function App() {
 
   // Multiplayer UI State
   const [wsStatus, setWsStatus] = useState<WsConnectionStatus>('disconnected');
+  const [mpTransportMode, setMpTransportMode] = useState<TransportMode>('ws');
+  const [mpBusy, setMpBusy] = useState(false);
   const [mpPlayerName, setMpPlayerName] = useState<string>(() => {
     const suffix = Math.floor(10 + Math.random() * 89);
     return `Petarung-${suffix}`;
@@ -422,8 +428,12 @@ export default function App() {
     client.setHandlers({
       onConnectionChange: (status) => {
         setWsStatus(status);
+        if (status === 'disconnected') {
+          setMpBusy(false);
+        }
         if (status === 'connected' && initialRoomCode && !autoJoinAttemptedRef.current) {
           autoJoinAttemptedRef.current = true;
+          setMpBusy(true);
           client.joinRoom(
             initialRoomCode,
             mpPlayerNameRef.current,
@@ -432,10 +442,14 @@ export default function App() {
           );
         }
       },
+      onTransportModeChange: (mode) => {
+        setMpTransportMode(mode);
+      },
       onRoomsList: (rooms) => {
         setMpPublicRooms(rooms);
       },
       onRoomJoined: (_code, slot, room) => {
+        setMpBusy(false);
         setMpError(null);
         setMpSlot(slot);
         mpSlotRef.current = slot;
@@ -452,6 +466,7 @@ export default function App() {
         }
       },
       onRoomLeft: (reason) => {
+        setMpBusy(false);
         setMpRoom(null);
         mpRoomRef.current = null;
         setMpSlot(null);
@@ -476,6 +491,7 @@ export default function App() {
         applyServerDuelSnapshot(duel, false);
       },
       onError: (message) => {
+        setMpBusy(false);
         setMpError(message);
       },
       onPingUpdate: (pingMs) => {
@@ -488,6 +504,7 @@ export default function App() {
       client.requestRooms();
     } else {
       client.disconnect();
+      setMpBusy(false);
       setMpRoom(null);
       setMpSlot(null);
       setMpError(null);
@@ -495,7 +512,12 @@ export default function App() {
   }, [duelMode, initialRoomCode, applyServerDuelSnapshot, syncBodyState, syncLobbyPreviewToArena]);
 
   useEffect(() => {
+    const onBeforeUnload = () => {
+      mpClientRef.current?.disconnect();
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
       mpClientRef.current?.disconnect();
     };
   }, []);
@@ -690,6 +712,7 @@ export default function App() {
   const handleMpCreateRoom = useCallback(() => {
     sfxRef.current.unlock();
     setMpError(null);
+    setMpBusy(true);
     mpClientRef.current?.createRoom(
       mpPlayerNameRef.current,
       selectedLocationRef.current,
@@ -701,6 +724,7 @@ export default function App() {
   const handleMpQuickMatch = useCallback(() => {
     sfxRef.current.unlock();
     setMpError(null);
+    setMpBusy(true);
     mpClientRef.current?.quickMatch(
       mpPlayerNameRef.current,
       selectedLocationRef.current,
@@ -712,6 +736,7 @@ export default function App() {
   const handleMpJoinRoom = useCallback((code: string) => {
     sfxRef.current.unlock();
     setMpError(null);
+    setMpBusy(true);
     mpClientRef.current?.joinRoom(
       code,
       mpPlayerNameRef.current,
@@ -1083,6 +1108,8 @@ export default function App() {
           onStart={startNewDuel}
           onOpenAudit={() => setShowAudit(true)}
           wsStatus={wsStatus}
+          mpTransportMode={mpTransportMode}
+          mpBusy={mpBusy}
           mpPlayerName={mpPlayerName}
           onChangeMpPlayerName={(name) => {
             setMpPlayerName(name);

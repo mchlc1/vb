@@ -168,3 +168,21 @@ test('Disconnect grace period forfeits match after 10s without reconnect', () =>
   assert.equal(mgr.getRoomSnapshot(code)?.status, 'gameover');
   assert.equal(mgr.getRoomDuelState(code)?.winner, 'player');
 });
+
+test('room:create honors unused preferredCode for deterministic P2P host codes', () => {
+  const mgr = new MultiplayerRoomManager();
+  const p1 = createMockTransport();
+  mgr.handleMessage(p1.transport, {
+    type: 'room:create',
+    clientId: 'p2p-host',
+    name: 'HostP2P',
+    location: 'majapahit_desa',
+    character: 'jawa_pengembara',
+    weapon: 'keris',
+    preferredCode: 'NUSA9',
+  });
+  const joined = p1.sent.find((m) => m.type === 'room:joined');
+  assert.ok(joined && joined.type === 'room:joined');
+  assert.equal(joined.code, 'NUSA9');
+  assert.equal(mgr.getRoomSnapshot('NUSA9')?.location, 'majapahit_desa');
+});

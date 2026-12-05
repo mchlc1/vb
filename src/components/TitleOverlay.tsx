@@ -7,7 +7,7 @@ import {
   type DuelMode,
 } from '../game/combatEngine';
 import { getLocationSpec, LOCATION_LIST, type LocationId } from '../game/locations';
-import { type WsConnectionStatus } from '../game/multiplayerClient';
+import { type TransportMode, type WsConnectionStatus } from '../game/multiplayerClient';
 import {
   type PlayerSlotNumber,
   type PublicRoomSummary,
@@ -35,6 +35,8 @@ interface TitleOverlayProps {
   onStart: () => void;
   onOpenAudit: () => void;
   wsStatus: WsConnectionStatus;
+  mpTransportMode: TransportMode;
+  mpBusy: boolean;
   mpPlayerName: string;
   onChangeMpPlayerName: (name: string) => void;
   mpRoom: RoomSnapshot | null;
@@ -65,6 +67,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onStart,
   onOpenAudit,
   wsStatus,
+  mpTransportMode,
+  mpBusy,
   mpPlayerName,
   onChangeMpPlayerName,
   mpRoom,
@@ -153,6 +157,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           <div className="mb-2.5">
             <MultiplayerLobbyPanel
               wsStatus={wsStatus}
+              transportMode={mpTransportMode}
+              mpBusy={mpBusy}
               playerName={mpPlayerName}
               onChangeName={onChangeMpPlayerName}
               room={mpRoom}

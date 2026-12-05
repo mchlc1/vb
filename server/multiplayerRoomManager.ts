@@ -396,7 +396,11 @@ export class MultiplayerRoomManager {
 
     const location = resolveLocationId(msg.location);
     const loadout = resolveEraLoadout(location, msg.character, msg.weapon);
-    const code = this.generateUniqueCode();
+    const requested = normalizeCode(msg.preferredCode);
+    const code =
+      requested.length >= 4 && !this.rooms.has(requested)
+        ? requested
+        : this.generateUniqueCode();
     const slot1: PlayerSlot = {
       slot: 1,
       clientId,
