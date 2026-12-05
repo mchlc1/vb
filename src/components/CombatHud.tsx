@@ -1,7 +1,13 @@
 import React from 'react';
-import { getDifficultySpec, type CombatPhase, type DifficultyId } from '../game/combatEngine';
+import {
+  getDifficultySpec,
+  type CombatPhase,
+  type DifficultyId,
+  type DuelMode,
+} from '../game/combatEngine';
 import { getCharacterSpec, type CharacterId } from '../game/characters';
 import { getLocationSpec, LOCATION_LIST, type LocationId } from '../game/locations';
+import { type PlayerSlotNumber } from '../game/multiplayerProtocol';
 import { type VisionStateSnapshot } from '../game/visionInput';
 import { getWeaponsForLocation, getWeaponSpec, type WeaponId } from '../game/weapons';
 import { CharacterIcon } from './CharacterIcon';
@@ -9,6 +15,7 @@ import { LocationIcon } from './LocationIcon';
 import { WeaponIcon } from './WeaponIcon';
 
 export interface HudSnapshot {
+  mode: DuelMode;
   location: LocationId;
   difficulty: DifficultyId;
   waitingForCamera: boolean;
@@ -21,6 +28,8 @@ export interface HudSnapshot {
   playerStamina: number;
   playerPhase: CombatPhase;
   playerGuarding: boolean;
+  botCharacter: CharacterId;
+  botWeapon: WeaponId;
   botHp: number;
   botMaxHp: number;
   botGhostHp: number;
@@ -28,6 +37,7 @@ export interface HudSnapshot {
   botPhase: CombatPhase;
   botGuarding: boolean;
   combo: number;
+  p2Combo: number;
   elapsedTime: number;
 }
 
@@ -50,6 +60,12 @@ interface CombatHudProps {
   onToggleMute: () => void;
   onPause: () => void;
   onRestart: () => void;
+  mpSlot?: PlayerSlotNumber | null;
+  mpRoomCode?: string | null;
+  mpP1Name?: string;
+  mpP2Name?: string;
+  mpPingMs?: number | null;
+  mpDisconnectNotice?: string | null;
 }
 
 function getStanceLabel(phase: CombatPhase, guarding: boolean): string {
@@ -74,24 +90,34 @@ export const CombatHud: React.FC<CombatHudProps> = ({
   onToggleMute,
   onPause,
   onRestart,
+  mpSlot = null,
+  mpRoomCode = null,
+  mpP1Name = 'Pemain 1',
+  mpP2Name = 'Pemain 2',
+  mpPingMs = null,
+  mpDisconnectNotice = null,
 }) => {
+  const isPvp = hud.mode === 'multiplayer';
   const playerStance = getStanceLabel(hud.playerPhase, hud.playerGuarding);
   const botStance = getStanceLabel(hud.botPhase, hud.botGuarding);
   const activeLoc = getLocationSpec(hud.location);
   const activeDiff = getDifficultySpec(hud.difficulty);
   const activeChar = getCharacterSpec(hud.playerCharacter);
   const activeWeapon = getWeaponSpec(hud.playerWeapon);
+  const p2Char = getCharacterSpec(hud.botCharacter);
+  const p2Weapon = getWeaponSpec(hud.botWeapon);
   const weapons = getWeaponsForLocation(hud.location);
   const hpPct = Math.max(0, Math.min(100, (hud.playerHp / Math.max(1, hud.playerMaxHp)) * 100));
   const ghostPct = Math.max(0, Math.min(100, (hud.playerGhostHp / Math.max(1, hud.playerMaxHp)) * 100));
   const botHpPct = Math.max(0, Math.min(100, (hud.botHp / Math.max(1, hud.botMaxHp)) * 100));
   const botGhostPct = Math.max(0, Math.min(100, (hud.botGhostHp / Math.max(1, hud.botMaxHp)) * 100));
+  const myCombo = isPvp && mpSlot === 2 ? hud.p2Combo : hud.combo;
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-4 md:p-6">
       {/* Top Perimeter Duel Bars + Live Location Switcher + Utility Buttons */}
       <div className="flex items-start justify-between gap-3 w-full">
-        {/* Player Plate + Compact Live Weapon Bar (Top-Left) */}
+        {/* Slot 1 Plate + Compact Live Weapon Bar (Top-Left) */}
         <div className="flex flex-col gap-1.5">
           <div className="w-64 sm:w-[344px] bg-[#0a101f]/90 border border-cyan-500/35 rounded-md p-3">
             <div className="flex items-baseline justify-between gap-2 mb-1.5">
@@ -101,7 +127,9 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                   data-testid="hud-player-weapon"
                   className="font-display text-[11px] font-bold tracking-wide text-sky-300 truncate"
                 >
-                  {activeChar.name.toUpperCase()} · {activeWeapon.name.toUpperCase()}
+                  {isPvp
+                    ? `${mpP1Name}${mpSlot === 1 ? ' (KAMU)' : ''} · ${activeWeapon.name.toUpperCase()}`
+                    : `${activeChar.name.toUpperCase()} · ${activeWeapon.name.toUpperCase()}`}
                 </span>
               </div>
               <div className="flex items-baseline gap-2 shrink-0">
@@ -134,92 +162,108 @@ export const CombatHud: React.FC<CombatHudProps> = ({
             </div>
           </div>
 
-          {/* Quick In-Duel Weapon Switcher */}
-          <div
-            className="flex items-center gap-1 pointer-events-auto"
-            role="group"
-            aria-label="Ganti senjata cepat"
-          >
-            {weapons.map((w) => {
-              const active = w.id === hud.playerWeapon;
-              return (
-                <button
-                  key={w.id}
-                  type="button"
-                  tabIndex={-1}
-                  data-hud-weapon={w.id}
-                  aria-pressed={active}
-                  title={`${w.name} [${w.hotkey}] · DMG ${w.damage}`}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onSelectWeapon(w.id);
-                  }}
-                  className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-mono-num border transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[#1b1208]/95 border-amber-400 text-amber-200'
-                      : 'bg-[#0a101f]/85 border-slate-700/80 text-slate-300 hover:border-amber-400/70 hover:text-amber-100'
-                  }`}
-                >
-                  <WeaponIcon weapon={w.id} className="w-3.5 h-3.5 shrink-0" />
-                  <span>{w.hotkey}</span>
-                  <span className="hidden sm:inline">{w.name}</span>
-                </button>
-              );
-            })}
-          </div>
+          {/* Quick In-Duel Weapon Switcher (Solo only) */}
+          {!isPvp && (
+            <div
+              className="flex items-center gap-1 pointer-events-auto"
+              role="group"
+              aria-label="Ganti senjata cepat"
+            >
+              {weapons.map((w) => {
+                const active = w.id === hud.playerWeapon;
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    tabIndex={-1}
+                    data-hud-weapon={w.id}
+                    aria-pressed={active}
+                    title={`${w.name} [${w.hotkey}] · DMG ${w.damage}`}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onSelectWeapon(w.id);
+                    }}
+                    className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-mono-num border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#1b1208]/95 border-amber-400 text-amber-200'
+                        : 'bg-[#0a101f]/85 border-slate-700/80 text-slate-300 hover:border-amber-400/70 hover:text-amber-100'
+                    }`}
+                  >
+                    <WeaponIcon weapon={w.id} className="w-3.5 h-3.5 shrink-0" />
+                    <span>{w.hotkey}</span>
+                    <span className="hidden sm:inline">{w.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {/* Center Compact Pindah Tempat Bar + Match Clock & Combo Counter */}
+        {/* Center Compact Pindah Tempat Bar (Solo) / PvP Match Info + Clock & Combo */}
         <div className="hidden md:flex flex-col items-center gap-1 pt-0.5 pointer-events-auto">
-          <div
-            className="flex items-center gap-1 bg-[#140d07]/88 border border-amber-900/60 rounded-md p-1"
-            role="group"
-            aria-label="Pindah tempat cepat"
-          >
-            {LOCATION_LIST.map((loc) => {
-              const active = loc.id === hud.location;
-              return (
-                <button
-                  key={loc.id}
-                  type="button"
-                  tabIndex={-1}
-                  data-hud-location={loc.id}
-                  aria-pressed={active}
-                  title={`Pindah ke ${loc.name} [L]`}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    onSelectLocation(loc.id);
-                  }}
-                  className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-amber-500 text-stone-950'
-                      : 'text-amber-200/85 hover:text-amber-50 hover:bg-amber-950/60'
-                  }`}
-                >
-                  <LocationIcon location={loc.id} className="w-3 h-3 shrink-0" />
-                  <span>{loc.shortName}</span>
-                </button>
-              );
-            })}
-          </div>
+          {!isPvp && (
+            <div
+              className="flex items-center gap-1 bg-[#140d07]/88 border border-amber-900/60 rounded-md p-1"
+              role="group"
+              aria-label="Pindah tempat cepat"
+            >
+              {LOCATION_LIST.map((loc) => {
+                const active = loc.id === hud.location;
+                return (
+                  <button
+                    key={loc.id}
+                    type="button"
+                    tabIndex={-1}
+                    data-hud-location={loc.id}
+                    aria-pressed={active}
+                    title={`Pindah ke ${loc.name} [L]`}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onSelectLocation(loc.id);
+                    }}
+                    className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-amber-500 text-stone-950'
+                        : 'text-amber-200/85 hover:text-amber-50 hover:bg-amber-950/60'
+                    }`}
+                  >
+                    <LocationIcon location={loc.id} className="w-3 h-3 shrink-0" />
+                    <span>{loc.shortName}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <span className="font-mono-num text-[11px] text-amber-100 bg-[#140d07]/75 px-2.5 py-0.5 rounded tracking-wider">
             {Math.floor(hud.elapsedTime)}s · {activeLoc.shortName} ·{' '}
-            <span className={hud.difficulty === 'brutal' ? 'text-rose-400 font-bold' : 'text-amber-300 font-bold'}>
-              {activeDiff.tag}
-            </span>
+            {isPvp ? (
+              <span className="text-cyan-300 font-bold">
+                PvP #{mpRoomCode ?? ''}
+                {mpPingMs !== null ? ` · ${mpPingMs}ms` : ''}
+              </span>
+            ) : (
+              <span className={hud.difficulty === 'brutal' ? 'text-rose-400 font-bold' : 'text-amber-300 font-bold'}>
+                {activeDiff.tag}
+              </span>
+            )}
           </span>
-          {hud.combo > 1 && (
+          {mpDisconnectNotice && (
+            <span className="text-[11px] font-mono-num text-amber-200 bg-rose-950/90 border border-rose-500/60 px-2.5 py-0.5 rounded">
+              {mpDisconnectNotice}
+            </span>
+          )}
+          {myCombo > 1 && (
             <span className="font-display text-lg font-bold text-amber-300 tracking-wide mt-0.5 drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]">
-              {hud.combo}x COMBO
+              {myCombo}x COMBO
             </span>
           )}
         </div>
 
-        {/* Bot Plate + Square Utility Controls (Top-Right) */}
+        {/* Slot 2 / Bot Plate + Square Utility Controls (Top-Right) */}
         <div className="flex items-start gap-2.5">
-          <div className="w-60 sm:w-76 bg-[#0a101f]/90 border border-rose-500/35 rounded-md p-3">
-            <div className="flex items-baseline justify-between mb-1.5">
-              <div className="flex items-baseline gap-2">
+          <div className="w-60 sm:w-[344px] bg-[#0a101f]/90 border border-rose-500/35 rounded-md p-3">
+            <div className="flex items-baseline justify-between gap-2 mb-1.5">
+              <div className="flex items-baseline gap-2 shrink-0">
                 <span
                   data-testid="bot-hp-value"
                   className="font-mono-num text-lg font-bold text-slate-50 leading-none"
@@ -228,14 +272,20 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 </span>
                 <span className="text-[11px] font-mono-num text-slate-400">{botStance}</span>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="font-display text-xs font-bold tracking-wider text-rose-300 uppercase">
-                  {activeLoc.opponentName}
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="font-display text-[11px] font-bold tracking-wide text-rose-300 uppercase truncate">
+                  {isPvp
+                    ? `${mpP2Name}${mpSlot === 2 ? ' (KAMU)' : ''} · ${p2Weapon.name}`
+                    : activeLoc.opponentName}
                 </span>
-                <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
-                  <path d="M12 2L20 7V15L12 22L4 15V7L12 2Z" fill="#4c0519" stroke="#f43f5e" strokeWidth="2" />
-                  <path d="M8 9L16 15M16 9L8 15" stroke="#fda4af" strokeWidth="2" />
-                </svg>
+                {isPvp ? (
+                  <CharacterIcon character={p2Char.id} className="w-4 h-4 shrink-0" />
+                ) : (
+                  <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+                    <path d="M12 2L20 7V15L12 22L4 15V7L12 2Z" fill="#4c0519" stroke="#f43f5e" strokeWidth="2" />
+                    <path d="M8 9L16 15M16 9L8 15" stroke="#fda4af" strokeWidth="2" />
+                  </svg>
+                )}
               </div>
             </div>
 
@@ -297,22 +347,24 @@ export const CombatHud: React.FC<CombatHudProps> = ({
               </svg>
             </button>
 
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label="Restart duel (R)"
-              title="Restart [R]"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onRestart();
-              }}
-              className="w-9 h-9 rounded-md bg-[#0a101f]/90 border border-slate-700 hover:border-cyan-400 flex items-center justify-center text-slate-200 cursor-pointer"
-            >
-              <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8" />
-                <path d="M3 3v5h5" />
-              </svg>
-            </button>
+            {!isPvp && (
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label="Restart duel (R)"
+                title="Restart [R]"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onRestart();
+                }}
+                className="w-9 h-9 rounded-md bg-[#0a101f]/90 border border-slate-700 hover:border-cyan-400 flex items-center justify-center text-slate-200 cursor-pointer"
+              >
+                <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8" />
+                  <path d="M3 3v5h5" />
+                </svg>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -395,7 +447,9 @@ export const CombatHud: React.FC<CombatHudProps> = ({
         )}
 
         <div className="text-[11px] text-amber-100 bg-[#140d07]/80 px-3 py-1 rounded-md tracking-wide">
-          L Pindah Tempat · 1–4 Senjata · A / D Move · Shift Dash · Space / Click Strike · E / Right-Click Parry · P Pause
+          {isPvp
+            ? 'A / D Move · Shift Dash · Space / Click Strike · E / Right-Click Parry · P Menu'
+            : 'L Pindah Tempat · 1–4 Senjata · A / D Move · Shift Dash · Space / Click Strike · E / Right-Click Parry · P Pause'}
         </div>
       </div>
     </div>

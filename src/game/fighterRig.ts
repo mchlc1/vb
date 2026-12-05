@@ -780,6 +780,7 @@ export function createGladiatorRig(
   }
 
   let activeCharacterId: CharacterId | null = null;
+  let activeIsHuman: boolean | null = null;
   let activeEra: 'rome' | 'majapahit' = 'rome';
   let characterShieldScale = 1.0;
 
@@ -790,15 +791,18 @@ export function createGladiatorRig(
     facingSign: number,
     armOverride?: ArmTrackingTarget
   ) => {
-    if (fighter.character !== activeCharacterId) {
+    if (fighter.character !== activeCharacterId || fighter.isHuman !== activeIsHuman) {
       const charSpec = getCharacterSpec(fighter.character);
-      const isBotJawa = fighter.id === 'bot' && charSpec.era === 'majapahit';
+      const isBotVisual = fighter.id === 'bot' && !fighter.isHuman;
+      const isPvpRightSlot = fighter.id === 'bot' && fighter.isHuman;
+      const isBotJawa = isBotVisual && charSpec.era === 'majapahit';
       activeCharacterId = fighter.character;
+      activeIsHuman = fighter.isHuman;
       activeEra = charSpec.era;
 
       const effectiveSkin = charSpec.skinColor;
       const effectiveTunic = isBotJawa ? 0x451a12 : charSpec.tunicColor;
-      const effectiveBelt = isBotJawa ? 0x991b1b : charSpec.crestColor;
+      const effectiveBelt = isBotJawa ? 0x991b1b : isPvpRightSlot ? 0xb91c1c : charSpec.crestColor;
       const effectiveArmor = isBotJawa ? 0x5c4732 : charSpec.armorColor;
 
       skinMat.color.setHex(effectiveSkin);
@@ -848,10 +852,10 @@ export function createGladiatorRig(
         shieldMat.map = tamengMap;
         shieldMat.needsUpdate = true;
       } else {
-        // 80 AD Roman Gladiator Outfit (preserving Secutor crimson for bot)
-        const botTunic = fighter.id === 'bot' ? 0x7f1d1d : charSpec.tunicColor;
-        const botCrest = fighter.id === 'bot' ? 0xdc2626 : charSpec.crestColor;
-        const botArmor = fighter.id === 'bot' ? 0xb68a46 : charSpec.armorColor;
+        // 80 AD Roman Gladiator Outfit (preserving Secutor crimson for AI bot, authentic silhouette for human PvP)
+        const botTunic = isBotVisual ? 0x7f1d1d : charSpec.tunicColor;
+        const botCrest = isBotVisual ? 0xdc2626 : isPvpRightSlot ? 0xdc2626 : charSpec.crestColor;
+        const botArmor = isBotVisual ? 0xb68a46 : charSpec.armorColor;
         clothMat.color.setHex(botTunic);
         coreMat.color.setHex(botCrest);
         armorMat.color.setHex(botArmor);
@@ -880,16 +884,16 @@ export function createGladiatorRig(
         udengBand.visible = false;
         bareHair.material = leatherMat;
 
-        const isHelmeted = fighter.id === 'bot' || charSpec.hasCrest || charSpec.hasFaceGuard;
+        const isHelmeted = isBotVisual || charSpec.hasCrest || charSpec.hasFaceGuard;
         helmetBowl.visible = isHelmeted;
         helmetBrim.visible = isHelmeted;
         bareHead.visible = !isHelmeted;
         bareHair.visible = !isHelmeted;
-        facePlate.visible = fighter.id === 'bot' || charSpec.hasFaceGuard;
-        eyeSlit.visible = fighter.id === 'bot' || charSpec.hasFaceGuard;
-        crestHolder.visible = fighter.id === 'bot' || charSpec.hasCrest;
-        horsehairCrest.visible = fighter.id === 'bot' || charSpec.hasCrest;
-        if (fighter.id === 'player' && charSpec.hasCrest) {
+        facePlate.visible = isBotVisual || charSpec.hasFaceGuard;
+        eyeSlit.visible = isBotVisual || charSpec.hasFaceGuard;
+        crestHolder.visible = isBotVisual || charSpec.hasCrest;
+        horsehairCrest.visible = isBotVisual || charSpec.hasCrest;
+        if (charSpec.hasCrest && !isBotVisual) {
           horsehairCrest.scale.y = charSpec.crestHeightScale;
         } else {
           horsehairCrest.scale.y = 1.0;
@@ -899,7 +903,7 @@ export function createGladiatorRig(
         shieldMat.needsUpdate = true;
       }
 
-      characterShieldScale = fighter.id === 'bot' ? 1.0 : charSpec.shieldScale;
+      characterShieldScale = isBotVisual ? 1.0 : charSpec.shieldScale;
     }
 
     const weaponSpec = getWeaponSpec(fighter.weapon);

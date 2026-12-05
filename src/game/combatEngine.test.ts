@@ -338,5 +338,69 @@ test('Pre-duel countdown waits for cameraReady when waitForCamera is true and fr
   assert.ok(cvDuel.stats.elapsedTime > 0);
 });
 
+test('Multiplayer mode drives Slot 2 with p2Inputs symmetrically, tracks P2 combo/parries, and resolves KO', () => {
+  const mpState = createInitialDuelState(
+    'playing',
+    'gladius',
+    'trident',
+    'murmillo',
+    'colosseum',
+    'normal',
+    0,
+    false,
+    'multiplayer',
+    'retiarius'
+  );
+  assert.equal(mpState.mode, 'multiplayer');
+  assert.equal(mpState.player.isHuman, true);
+  assert.equal(mpState.bot.isHuman, true);
+  assert.equal(mpState.bot.character, 'retiarius');
+  assert.equal(mpState.bot.weapon, 'trident');
+  assert.equal(mpState.bot.maxHp, GLADIATOR_CHARACTERS.retiarius.maxHp);
+
+  // Move P2 toward P1 and strike with Trident from 3.1m (Retiarius bonus reach)
+  mpState.player.x = -1.55;
+  mpState.bot.x = 1.55;
+  stepDuelSimulation(mpState, 0.016, {
+    ...idleInputs,
+    p2Inputs: {
+      moveDir: 0,
+      attackJustPressed: true,
+      guardHeld: false,
+      dashJustPressed: false,
+    },
+  });
+  assert.equal(mpState.bot.phase, 'WINDUP');
+
+  for (let i = 0; i < 6; i++) {
+    stepDuelSimulation(mpState, 0.04, {
+      ...idleInputs,
+      p2Inputs: { moveDir: 0, attackJustPressed: false, guardHeld: false, dashJustPressed: false },
+    });
+  }
+  assert.equal(mpState.player.hp, mpState.player.maxHp - GLADIATOR_WEAPONS.trident.damage);
+  assert.equal(mpState.stats.p2CurrentCombo, 1);
+  assert.equal(mpState.stats.p2MaxCombo, 1);
+
+  // Now P2 executes a timed guard to perfect-parry P1's Gladius strike
+  mpState.hitstopTimer = 0;
+  mpState.player.x = -0.7;
+  mpState.bot.x = 0.7;
+  mpState.bot.phase = 'IDLE';
+  mpState.bot.isGuarding = false;
+  mpState.bot.guardTimer = 0;
+  mpState.player.phase = 'ACTIVE';
+  mpState.player.phaseTimer = 0.03;
+  mpState.player.phaseDuration = 0.11;
+  mpState.player.hasRegisteredHit = false;
+
+  stepDuelSimulation(mpState, 0.016, {
+    ...idleInputs,
+    p2Inputs: { moveDir: 0, attackJustPressed: false, guardHeld: true, dashJustPressed: false },
+  });
+  assert.equal(mpState.player.phase, 'STUNNED');
+  assert.equal(mpState.stats.p2PerfectParries, 1);
+});
+
 
 

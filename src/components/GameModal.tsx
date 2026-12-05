@@ -3,19 +3,23 @@ import { getCharactersForLocation, type CharacterId } from '../game/characters';
 import {
   DIFFICULTY_LIST,
   type DifficultyId,
+  type DuelMode,
   type GameScreenState,
   type MatchStats,
 } from '../game/combatEngine';
 import { getLocationSpec, LOCATION_LIST, type LocationId } from '../game/locations';
+import { type PlayerSlotNumber, type RoomSnapshot } from '../game/multiplayerProtocol';
 import { getWeaponsForLocation, type WeaponId } from '../game/weapons';
 import { CharacterIcon } from './CharacterIcon';
 import { LocationIcon } from './LocationIcon';
 import { WeaponIcon } from './WeaponIcon';
 
 interface GameModalProps {
+  duelMode: DuelMode;
   screen: Exclude<GameScreenState, 'title' | 'playing'>;
   winner: 'player' | 'bot' | null;
   botHpRemaining: number;
+  playerHpRemaining?: number;
   stats: MatchStats;
   selectedLocation: LocationId;
   onSelectLocation: (location: LocationId) => void;
@@ -28,12 +32,18 @@ interface GameModalProps {
   onResume: () => void;
   onRestart: () => void;
   onReturnTitle: () => void;
+  mpSlot?: PlayerSlotNumber | null;
+  mpRoom?: RoomSnapshot | null;
+  onMpRematch?: () => void;
+  onMpBackToLobby?: () => void;
 }
 
 export const GameModal: React.FC<GameModalProps> = ({
+  duelMode,
   screen,
   winner,
   botHpRemaining,
+  playerHpRemaining = 0,
   stats,
   selectedLocation,
   onSelectLocation,
@@ -46,14 +56,32 @@ export const GameModal: React.FC<GameModalProps> = ({
   onResume,
   onRestart,
   onReturnTitle,
+  mpSlot = null,
+  mpRoom = null,
+  onMpRematch,
+  onMpBackToLobby,
 }) => {
+  const isPvp = duelMode === 'multiplayer';
   const isPause = screen === 'paused';
-  const isVictory = screen === 'gameover' && winner === 'player';
-  const activeLoc = getLocationSpec(selectedLocation);
+  const isP2 = isPvp && mpSlot === 2;
+  const isVictory =
+    screen === 'gameover' && (isP2 ? winner === 'bot' : winner === 'player');
+
+  const activeLoc = getLocationSpec(mpRoom ? mpRoom.location : selectedLocation);
   const characters = getCharactersForLocation(selectedLocation);
   const weapons = getWeaponsForLocation(selectedLocation);
 
-  const heading = isPause ? 'Duel Paused' : isVictory ? 'Victory' : 'Defeat';
+  const opponentName = isPvp
+    ? (isP2 ? mpRoom?.players[1]?.name : mpRoom?.players[2]?.name) ?? 'Lawan'
+    : activeLoc.opponentName;
+
+  const heading = isPause
+    ? isPvp
+      ? 'Duel Online Berjalan'
+      : 'Duel Paused'
+    : isVictory
+    ? 'Victory'
+    : 'Defeat';
   const accentClass = isPause
     ? 'text-cyan-300'
     : isVictory
@@ -61,10 +89,28 @@ export const GameModal: React.FC<GameModalProps> = ({
     : 'text-rose-400';
 
   const subtitle = isPause
-    ? `Berhenti sejenak di ${activeLoc.name}`
+    ? isPvp
+      ? `Pertarungan di ${activeLoc.name} tetap berjalan secara real-time`
+      : `Berhenti sejenak di ${activeLoc.name}`
     : isVictory
-    ? `${activeLoc.opponentName} berhasil ditumbangkan di ${activeLoc.name}`
-    : `Tumbang di medan ${activeLoc.name}`;
+    ? `${opponentName} berhasil ditumbangkan di ${activeLoc.name}`
+    : `Tumbang oleh ${opponentName} di ${activeLoc.name}`;
+
+  const myDamageDealt = isP2 ? stats.damageTaken : stats.damageDealt;
+  const myParries = isP2 ? stats.p2PerfectParries : stats.perfectParries;
+  const myMaxCombo = isP2 ? stats.p2MaxCombo : stats.maxCombo;
+  const opponentHpLeft = isP2 ? playerHpRemaining : botHpRemaining;
+
+  const myRematchVoted = Boolean(
+    isPvp && mpRoom && mpSlot && mpRoom.players[mpSlot]?.rematchRequested
+  );
+  const rematchCount = isPvp && mpRoom
+    ? (mpRoom.players[1]?.rematchRequested ? 1 : 0) +
+      (mpRoom.players[2]?.rematchRequested ? 1 : 0)
+    : 0;
+  const opponentConnected = Boolean(
+    isPvp && mpRoom && mpSlot && mpRoom.players[mpSlot === 1 ? 2 : 1]?.connected
+  );
 
   return (
     <div
@@ -89,136 +135,144 @@ export const GameModal: React.FC<GameModalProps> = ({
               {isVictory || isPause ? 'Damage Dealt' : 'Enemy HP Left'}
             </div>
             <div className="font-mono-num text-xl font-bold text-slate-50 mt-0.5">
-              {isVictory || isPause ? Math.round(stats.damageDealt) : Math.round(botHpRemaining)}
+              {isVictory || isPause ? Math.round(myDamageDealt) : Math.round(opponentHpLeft)}
             </div>
           </div>
 
           <div className="bg-[#060a14] border border-slate-800 rounded-md p-3">
             <div className="text-[11px] text-slate-400">Parries</div>
             <div className="font-mono-num text-xl font-bold text-cyan-300 mt-0.5">
-              {stats.perfectParries}
+              {myParries}
             </div>
           </div>
 
           <div className="bg-[#060a14] border border-slate-800 rounded-md p-3">
             <div className="text-[11px] text-slate-400">Max Combo</div>
             <div className="font-mono-num text-xl font-bold text-amber-300 mt-0.5">
-              {stats.maxCombo}x
+              {myMaxCombo}x
             </div>
           </div>
         </div>
 
-        {/* Location, Character & Weapon Switcher */}
-        <div className="mb-4 text-left space-y-2.5">
-          <div>
-            <div className="text-[11px] font-mono-num text-amber-300/90 mb-1">
-              Pindah Tempat
+        {/* Solo-Only Location, Character, Weapon & Difficulty Switcher */}
+        {!isPvp && (
+          <div className="mb-4 text-left space-y-2.5">
+            <div>
+              <div className="text-[11px] font-mono-num text-amber-300/90 mb-1">
+                Pindah Tempat
+              </div>
+              <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Pindah tempat">
+                {LOCATION_LIST.map((loc) => {
+                  const active = loc.id === selectedLocation;
+                  return (
+                    <button
+                      key={loc.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onSelectLocation(loc.id)}
+                      className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded border text-[10px] font-semibold transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#2a190a] border-amber-400 text-amber-100'
+                          : 'bg-[#060a14] border-slate-800 text-slate-300 hover:border-amber-500/70'
+                      }`}
+                    >
+                      <LocationIcon location={loc.id} className="w-3.5 h-3.5" />
+                      <span className="truncate max-w-full">{loc.shortName}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Pindah tempat">
-              {LOCATION_LIST.map((loc) => {
-                const active = loc.id === selectedLocation;
-                return (
-                  <button
-                    key={loc.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => onSelectLocation(loc.id)}
-                    className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded border text-[10px] font-semibold transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[#2a190a] border-amber-400 text-amber-100'
-                        : 'bg-[#060a14] border-slate-800 text-slate-300 hover:border-amber-500/70'
-                    }`}
-                  >
-                    <LocationIcon location={loc.id} className="w-3.5 h-3.5" />
-                    <span className="truncate max-w-full">{loc.shortName}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
 
-          <div>
-            <div className="text-[11px] font-mono-num text-amber-300/90 mb-1">
-              Pilih Tokoh
+            <div>
+              <div className="text-[11px] font-mono-num text-amber-300/90 mb-1">
+                Pilih Tokoh
+              </div>
+              <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Pilih karakter">
+                {characters.map((c) => {
+                  const active = c.id === selectedCharacter;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onSelectCharacter(c.id)}
+                      className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded border text-[10px] font-semibold transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#2a190a] border-amber-400 text-amber-100'
+                          : 'bg-[#060a14] border-slate-800 text-slate-300 hover:border-amber-500/70'
+                      }`}
+                    >
+                      <CharacterIcon character={c.id} className="w-4 h-4" />
+                      <span className="truncate max-w-full">{c.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Pilih karakter">
-              {characters.map((c) => {
-                const active = c.id === selectedCharacter;
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => onSelectCharacter(c.id)}
-                    className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded border text-[10px] font-semibold transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[#2a190a] border-amber-400 text-amber-100'
-                        : 'bg-[#060a14] border-slate-800 text-slate-300 hover:border-amber-500/70'
-                    }`}
-                  >
-                    <CharacterIcon character={c.id} className="w-4 h-4" />
-                    <span className="truncate max-w-full">{c.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
 
-          <div>
-            <div className="text-[11px] font-mono-num text-amber-300/90 mb-1">
-              Pilih Senjata
+            <div>
+              <div className="text-[11px] font-mono-num text-amber-300/90 mb-1">
+                Pilih Senjata
+              </div>
+              <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Pilih senjata">
+                {weapons.map((w) => {
+                  const active = w.id === selectedWeapon;
+                  return (
+                    <button
+                      key={w.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onSelectWeapon(w.id)}
+                      className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded border text-[10px] font-semibold transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#2a190a] border-amber-400 text-amber-100'
+                          : 'bg-[#060a14] border-slate-800 text-slate-300 hover:border-amber-500/70'
+                      }`}
+                    >
+                      <WeaponIcon weapon={w.id} className="w-4 h-4" />
+                      <span className="truncate max-w-full">{w.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Pilih senjata">
-              {weapons.map((w) => {
-                const active = w.id === selectedWeapon;
-                return (
-                  <button
-                    key={w.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => onSelectWeapon(w.id)}
-                    className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded border text-[10px] font-semibold transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[#2a190a] border-amber-400 text-amber-100'
-                        : 'bg-[#060a14] border-slate-800 text-slate-300 hover:border-amber-500/70'
-                    }`}
-                  >
-                    <WeaponIcon weapon={w.id} className="w-4 h-4" />
-                    <span className="truncate max-w-full">{w.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
 
-          <div>
-            <div className="text-[11px] font-mono-num text-amber-300/90 mb-1">
-              Tingkat Kesulitan
-            </div>
-            <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Tingkat kesulitan">
-              {DIFFICULTY_LIST.map((d) => {
-                const active = d.id === selectedDifficulty;
-                return (
-                  <button
-                    key={d.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => onSelectDifficulty(d.id)}
-                    className={`py-1.5 px-2 rounded border text-[10px] font-semibold transition-colors cursor-pointer ${
-                      active
-                        ? d.id === 'brutal'
-                          ? 'bg-rose-950 border-rose-400 text-rose-100'
-                          : 'bg-[#2a190a] border-amber-400 text-amber-100'
-                        : 'bg-[#060a14] border-slate-800 text-slate-300 hover:border-amber-500/70'
-                    }`}
-                  >
-                    {d.label} ({d.botMaxHp} HP)
-                  </button>
-                );
-              })}
+            <div>
+              <div className="text-[11px] font-mono-num text-amber-300/90 mb-1">
+                Tingkat Kesulitan
+              </div>
+              <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Tingkat kesulitan">
+                {DIFFICULTY_LIST.map((d) => {
+                  const active = d.id === selectedDifficulty;
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onSelectDifficulty(d.id)}
+                      className={`py-1.5 px-2 rounded border text-[10px] font-semibold transition-colors cursor-pointer ${
+                        active
+                          ? d.id === 'brutal'
+                            ? 'bg-rose-950 border-rose-400 text-rose-100'
+                            : 'bg-[#2a190a] border-amber-400 text-amber-100'
+                          : 'bg-[#060a14] border-slate-800 text-slate-300 hover:border-amber-500/70'
+                      }`}
+                    >
+                      {d.label} ({d.botMaxHp} HP)
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
-        </div>
+        )}
+
+        {isPvp && mpRoom?.disconnectNotice && (
+          <div className="mb-3 px-3 py-2 rounded bg-amber-950/70 border border-amber-500/50 text-xs text-amber-200">
+            {mpRoom.disconnectNotice}
+          </div>
+        )}
 
         <div className="flex flex-col gap-2.5">
           {isPause ? (
@@ -227,7 +281,21 @@ export const GameModal: React.FC<GameModalProps> = ({
               onClick={onResume}
               className="w-full py-3 px-5 rounded-md bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-display font-bold text-sm tracking-wide cursor-pointer"
             >
-              Resume Duel
+              {isPvp ? 'Kembali ke Duel' : 'Resume Duel'}
+            </button>
+          ) : isPvp ? (
+            <button
+              type="button"
+              data-testid="mp-rematch-btn"
+              disabled={!opponentConnected || myRematchVoted}
+              onClick={onMpRematch}
+              className="w-full py-3 px-5 rounded-md bg-cyan-500 hover:bg-cyan-400 disabled:opacity-60 text-slate-950 font-display font-bold text-sm tracking-wide cursor-pointer disabled:cursor-not-allowed"
+            >
+              {!opponentConnected
+                ? 'Lawan Telah Keluar'
+                : myRematchVoted
+                ? `Menunggu Lawan Tanding Ulang (${rematchCount}/2)`
+                : `Tanding Ulang (${rematchCount}/2)`}
             </button>
           ) : (
             <button
@@ -241,7 +309,7 @@ export const GameModal: React.FC<GameModalProps> = ({
           )}
 
           <div className="grid grid-cols-2 gap-2.5">
-            {isPause && (
+            {isPause && !isPvp && (
               <button
                 type="button"
                 onClick={onRestart}
@@ -250,15 +318,25 @@ export const GameModal: React.FC<GameModalProps> = ({
                 Restart
               </button>
             )}
-            <button
-              type="button"
-              onClick={onReturnTitle}
-              className={`py-2.5 px-4 rounded-md border border-slate-700 hover:border-slate-500 text-slate-300 text-xs font-semibold cursor-pointer ${
-                isPause ? '' : 'col-span-2'
-              }`}
-            >
-              Back to Title
-            </button>
+            {isPvp && onMpBackToLobby ? (
+              <button
+                type="button"
+                onClick={onMpBackToLobby}
+                className="col-span-2 py-2.5 px-4 rounded-md border border-slate-700 hover:border-slate-500 text-slate-300 text-xs font-semibold cursor-pointer"
+              >
+                Keluar dari Room
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onReturnTitle}
+                className={`py-2.5 px-4 rounded-md border border-slate-700 hover:border-slate-500 text-slate-300 text-xs font-semibold cursor-pointer ${
+                  isPause ? '' : 'col-span-2'
+                }`}
+              >
+                Back to Title
+              </button>
+            )}
           </div>
         </div>
       </div>

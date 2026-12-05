@@ -1,4 +1,4 @@
-import { isMajapahitLocation, type LocationEra, type LocationId } from './locations';
+import { isMajapahitLocation, type LocationEra, type LocationId } from './locations.ts';
 
 export type WeaponId =
   | 'gladius'

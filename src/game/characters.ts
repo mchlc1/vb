@@ -1,5 +1,5 @@
-import { isMajapahitLocation, type LocationEra, type LocationId } from './locations';
-import { type WeaponId } from './weapons';
+import { isMajapahitLocation, type LocationEra, type LocationId } from './locations.ts';
+import { type WeaponId } from './weapons.ts';
 
 export type CharacterId =
   | 'murmillo'
