@@ -186,3 +186,209 @@ test('room:create honors unused preferredCode for deterministic P2P host codes',
   assert.equal(joined.code, 'NUSA9');
   assert.equal(mgr.getRoomSnapshot('NUSA9')?.location, 'majapahit_desa');
 });
+
+test('Rejects duplicate, outdated, and malformed duel:input seq while enforcing strict monotonic progression', () => {
+  const mgr = new MultiplayerRoomManager();
+  const p1 = createMockTransport();
+  const p2 = createMockTransport();
+
+  mgr.handleMessage(p1.transport, {
+    type: 'room:create',
+    clientId: 'seq-1',
+    name: 'P1',
+    location: 'colosseum',
+    character: 'murmillo',
+    weapon: 'gladius',
+  });
+  const code = (p1.sent.find((m) => m.type === 'room:joined') as Extract<ServerWsMessage, { type: 'room:joined' }>).code;
+  mgr.handleMessage(p2.transport, {
+    type: 'room:join',
+    code,
+    clientId: 'seq-2',
+    name: 'P2',
+  });
+  mgr.handleMessage(p1.transport, { type: 'room:set_ready', ready: true });
+  mgr.handleMessage(p2.transport, { type: 'room:set_ready', ready: true });
+
+  for (let i = 0; i < 65; i++) {
+    mgr.tickRooms(0.05, 1000 + i * 50);
+  }
+
+  // Accept seq 10
+  mgr.handleMessage(p1.transport, {
+    type: 'duel:input',
+    seq: 10,
+    moveDir: 1,
+    guardHeld: false,
+    attackEdge: false,
+    dashEdge: false,
+  });
+  assert.equal(mgr.getSlotInputDiagnostics(code, 1)?.lastSeq, 10);
+
+  // Reject duplicate seq === 10 with attackEdge
+  mgr.handleMessage(p1.transport, {
+    type: 'duel:input',
+    seq: 10,
+    moveDir: -1,
+    guardHeld: true,
+    attackEdge: true,
+    dashEdge: true,
+  });
+  // Reject outdated seq < 10
+  mgr.handleMessage(p1.transport, {
+    type: 'duel:input',
+    seq: 9,
+    moveDir: -1,
+    guardHeld: false,
+    attackEdge: true,
+    dashEdge: false,
+  });
+
+  const diagAfterDup = mgr.getSlotInputDiagnostics(code, 1)!;
+  assert.equal(diagAfterDup.lastSeq, 10);
+  assert.equal(diagAfterDup.rejectedSeqCount, 2);
+
+  // Tick once: stale duplicate attackEdge must NOT have triggered an attack
+  mgr.tickRooms(0.016, 5000);
+  assert.equal(mgr.getRoomDuelState(code)?.player.phase, 'IDLE');
+
+  // Accept monotonic seq 11
+  mgr.handleMessage(p1.transport, {
+    type: 'duel:input',
+    seq: 11,
+    moveDir: 0,
+    guardHeld: false,
+    attackEdge: true,
+    dashEdge: false,
+  });
+  assert.equal(mgr.getSlotInputDiagnostics(code, 1)?.lastSeq, 11);
+  mgr.tickRooms(0.016, 5016);
+  assert.equal(mgr.getRoomDuelState(code)?.player.phase, 'WINDUP');
+});
+
+test('Validates incoming client payloads and rate-limits excessive input floods', () => {
+  const mgr = new MultiplayerRoomManager({ maxInputsPerSec: 5 });
+  const p1 = createMockTransport();
+  const p2 = createMockTransport();
+  mgr.registerConnection(p1.transport, 1000);
+  mgr.registerConnection(p2.transport, 1000);
+
+  // Invalid payloads return explicit error messages
+  mgr.handleMessage(p1.transport, { type: 'room:join', code: 12345 }, 1000);
+  mgr.handleMessage(p1.transport, { type: 'ping', ts: -10 }, 1000);
+  mgr.handleMessage(p1.transport, { type: 'duel:input', seq: 1.5, moveDir: 0, guardHeld: false, attackEdge: false, dashEdge: false }, 1000);
+  assert.equal(p1.sent.filter((m) => m.type === 'error').length, 3);
+
+  // Setup duel
+  mgr.handleMessage(p1.transport, {
+    type: 'room:create',
+    clientId: 'rl-1',
+    name: 'Host',
+    location: 'colosseum',
+    character: 'murmillo',
+    weapon: 'gladius',
+  }, 1100);
+  const code = (p1.sent.find((m) => m.type === 'room:joined') as Extract<ServerWsMessage, { type: 'room:joined' }>).code;
+  mgr.handleMessage(p2.transport, { type: 'room:join', code, clientId: 'rl-2', name: 'Guest' }, 1100);
+  mgr.handleMessage(p1.transport, { type: 'room:set_ready', ready: true }, 1100);
+  mgr.handleMessage(p2.transport, { type: 'room:set_ready', ready: true }, 1100);
+
+  // Send 8 inputs within 100ms (limit is 5/sec) -> 3 should be dropped
+  for (let s = 1; s <= 8; s++) {
+    mgr.handleMessage(p1.transport, {
+      type: 'duel:input',
+      seq: s,
+      moveDir: 1,
+      guardHeld: false,
+      attackEdge: false,
+      dashEdge: false,
+    }, 1200 + s * 5);
+  }
+  assert.equal(mgr.getSlotInputDiagnostics(code, 1)?.lastSeq, 5);
+  assert.equal(mgr.getTransportDroppedInputs(p1.transport), 3);
+
+  // Next 1-second window resets quota
+  mgr.handleMessage(p1.transport, {
+    type: 'duel:input',
+    seq: 9,
+    moveDir: 0,
+    guardHeld: false,
+    attackEdge: false,
+    dashEdge: false,
+  }, 2300);
+  assert.equal(mgr.getSlotInputDiagnostics(code, 1)?.lastSeq, 9);
+});
+
+test('Reconnect resets slot input seq baseline and resyncs duel:start cleanly without locking out refreshed tabs', () => {
+  const mgr = new MultiplayerRoomManager({ disconnectGraceMs: 10_000, gameoverIdleMs: 5_000 });
+  const p1 = createMockTransport();
+  const p2 = createMockTransport();
+
+  mgr.handleMessage(p1.transport, {
+    type: 'room:create',
+    clientId: 'rec-1',
+    name: 'Host',
+    location: 'colosseum',
+    character: 'murmillo',
+    weapon: 'gladius',
+  }, 1000);
+  const code = (p1.sent.find((m) => m.type === 'room:joined') as Extract<ServerWsMessage, { type: 'room:joined' }>).code;
+  mgr.handleMessage(p2.transport, { type: 'room:join', code, clientId: 'rec-2', name: 'Guest' }, 1000);
+  mgr.handleMessage(p1.transport, { type: 'room:set_ready', ready: true }, 1000);
+  mgr.handleMessage(p2.transport, { type: 'room:set_ready', ready: true }, 1000);
+
+  // Advance to playing and send seq = 50 from P2
+  for (let i = 0; i < 65; i++) {
+    mgr.tickRooms(0.05, 1100 + i * 50);
+  }
+  mgr.handleMessage(p2.transport, {
+    type: 'duel:input',
+    seq: 50,
+    moveDir: -1,
+    guardHeld: false,
+    attackEdge: false,
+    dashEdge: false,
+  }, 5000);
+  assert.equal(mgr.getSlotInputDiagnostics(code, 2)?.lastSeq, 50);
+
+  // P2 disconnects temporarily
+  mgr.unregisterConnection(p2.transport, 5100);
+  mgr.tickRooms(0.016, 7200);
+  assert.ok(mgr.getRoomSnapshot(code)?.disconnectNotice?.includes('8d'));
+
+  // P2 reconnects on a fresh tab/transport with same clientId, and starts sending seq = 1 again
+  const p2Reconnect = createMockTransport();
+  mgr.registerConnection(p2Reconnect.transport, 8000);
+  mgr.handleMessage(p2Reconnect.transport, {
+    type: 'room:join',
+    code,
+    clientId: 'rec-2',
+    name: 'Guest',
+  }, 8000);
+
+  assert.equal(mgr.getRoomSnapshot(code)?.players[2]?.connected, true);
+  assert.equal(mgr.getRoomSnapshot(code)?.disconnectNotice, null);
+  assert.ok(p2Reconnect.sent.some((m) => m.type === 'duel:start'));
+  assert.equal(mgr.getSlotInputDiagnostics(code, 2)?.lastSeq, 0);
+
+  // Seq = 1 on new connection is accepted!
+  mgr.handleMessage(p2Reconnect.transport, {
+    type: 'duel:input',
+    seq: 1,
+    moveDir: 1,
+    guardHeld: true,
+    attackEdge: false,
+    dashEdge: false,
+  }, 8100);
+  assert.equal(mgr.getSlotInputDiagnostics(code, 2)?.lastSeq, 1);
+
+  // Grace timeout cleanup check: if duel finishes and room stays idle past gameoverIdleMs, room is destroyed
+  const duel = mgr.getRoomDuelState(code)!;
+  duel.bot.hp = 0;
+  for (let i = 0; i < 15; i++) {
+    mgr.tickRooms(0.05, 8200 + i * 50);
+  }
+  assert.equal(mgr.getRoomSnapshot(code)?.status, 'gameover');
+  mgr.tickRooms(0.05, 14_500);
+  assert.equal(mgr.getRoomSnapshot(code), null);
+});

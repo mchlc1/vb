@@ -1,12 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  AdaptiveCalibrationTracker,
+  GestureStateMachine,
+  TemporalLandmarkFilter,
+  classifyHandPose,
   computeArmTrackingAngles,
   computeBodyMoveDir,
   computeCombinedBodyMoveDir,
+  computePoseConfidence,
   computeSkeletonForwardDir,
   evaluateArmGestures,
+  type Landmark2D,
 } from './visionMath';
+
+function makeHandLandmarks(tipMultiplier: number): Landmark2D[] {
+  const lm: Landmark2D[] = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.5 }));
+  lm[0] = { x: 0.5, y: 0.8 };
+  lm[9] = { x: 0.5, y: 0.65 }; // palmScale = 0.15
+
+  const fingerX = [0.42, 0.48, 0.53, 0.58];
+  const pipIndices = [6, 10, 14, 18];
+  const tipIndices = [8, 12, 16, 20];
+  for (let i = 0; i < 4; i++) {
+    const pipDist = 0.15 * 1.4;
+    const tipDist = 0.15 * tipMultiplier;
+    lm[pipIndices[i]] = { x: fingerX[i], y: 0.8 - pipDist };
+    lm[tipIndices[i]] = { x: fingerX[i], y: 0.8 - tipDist };
+  }
+  return lm;
+}
 
 test('computeBodyMoveDir moves backward (left/-1) when body leans left and forward (right/+1) when body leans right', () => {
   // Centered within deadzone -> 0
@@ -20,6 +43,10 @@ test('computeBodyMoveDir moves backward (left/-1) when body leans left and forwa
   // Mirrored webcam: leaning RIGHT in self-view means rawX < 0.5 -> positive (MAJU)
   const rightDir = computeBodyMoveDir(0.28);
   assert.ok(rightDir > 0, `Expected positive moveDir when body leans right, got ${rightDir}`);
+
+  // Custom calibrated neutralCenterX (e.g. user sits slightly left at rawX=0.62)
+  assert.equal(computeBodyMoveDir(0.62, 0.05, 0.62), 0);
+  assert.ok(computeBodyMoveDir(0.45, 0.05, 0.62) > 0);
 });
 
 test('computeSkeletonForwardDir detects skeleton stepping/leaning forward toward camera as +1 (Maju) and back as -1 (Mundur)', () => {
@@ -133,4 +160,110 @@ test('evaluateArmGestures raises shield when hand/arm is raised steady and swing
   });
   assert.equal(offArmGuard.isShieldRaised, true);
   assert.equal(offArmGuard.shouldSwing, false);
+
+  // 4. Low tracking confidence suppresses false-positive gestures
+  const lowConf = evaluateArmGestures({
+    swordShoulder: { x: 0.6, y: 0.5 },
+    swordWrist: { x: 0.38, y: 0.48 },
+    armSpeed: 3.5,
+    isOpenPalm: true,
+    isFist: true,
+    justClosedFist: true,
+    confidence: 0.2,
+    minConfidence: 0.42,
+  });
+  assert.equal(lowConf.isShieldRaised, false);
+  assert.equal(lowConf.shouldSwing, false);
 });
+
+test('TemporalLandmarkFilter attenuates micro-jitter while preserving fast swings', () => {
+  const filter = new TemporalLandmarkFilter();
+  filter.update({ x: 0.5, y: 0.5 }, 0.033);
+
+  // Small 0.015 jitter spike should be damped heavily
+  const damped = filter.update({ x: 0.515, y: 0.515 }, 0.033)!;
+  assert.ok(damped.x < 0.51, `Expected micro-jitter damped below 0.51, got ${damped.x}`);
+
+  // Large rapid swing displacement should track closely without heavy lag
+  const fastSwing = filter.update({ x: 0.85, y: 0.5 }, 0.033)!;
+  assert.ok(fastSwing.x > 0.72, `Expected fast swing to respond past 0.72, got ${fastSwing.x}`);
+});
+
+test('classifyHandPose distinguishes fist vs open palm with confidence gating', () => {
+  const fistLm = makeHandLandmarks(1.0); // tips curled below PIP (1.4)
+  const openLm = makeHandLandmarks(2.1); // tips extended well past PIP (1.4)
+
+  const fistRes = classifyHandPose(fistLm, 0.88);
+  assert.equal(fistRes.valid, true);
+  assert.equal(fistRes.isFist, true);
+  assert.equal(fistRes.isOpenPalm, false);
+
+  const palmRes = classifyHandPose(openLm, 0.88);
+  assert.equal(palmRes.valid, true);
+  assert.equal(palmRes.isOpenPalm, true);
+  assert.equal(palmRes.isFist, false);
+
+  // Low confidence rejects classification safely
+  const rejected = classifyHandPose(openLm, 0.3, { isFist: false, isOpenPalm: false }, 0.52);
+  assert.equal(rejected.valid, false);
+  assert.equal(rejected.isOpenPalm, false);
+  assert.equal(rejected.isFist, false);
+});
+
+test('AdaptiveCalibrationTracker calibrates neutral pose & baseline width and preserves sensitivity on reset', () => {
+  const tracker = new AdaptiveCalibrationTracker(6);
+  tracker.setSwingSensitivity(1.3);
+
+  for (let i = 0; i < 6; i++) {
+    tracker.update({ x: 0.7, y: 0.42, visibility: 0.9 }, { x: 0.46, y: 0.42, visibility: 0.9 }, 0.9);
+  }
+
+  const cal = tracker.getState();
+  assert.equal(cal.calibrated, true);
+  assert.equal(cal.progress, 1);
+  assert.ok(Math.abs(cal.neutralCenterX - 0.58) < 0.01);
+  assert.ok(Math.abs(cal.baselineShoulderWidth - 0.24) < 0.01);
+  assert.equal(cal.swingSensitivity, 1.3);
+
+  tracker.reset(true);
+  const resetCal = tracker.getState();
+  assert.equal(resetCal.calibrated, false);
+  assert.equal(resetCal.progress, 0);
+  assert.equal(resetCal.swingSensitivity, 1.3);
+});
+
+test('GestureStateMachine enforces guard hysteresis, strike cooldown, and low-confidence safety', () => {
+  const fsm = new GestureStateMachine(0.45, 310);
+
+  // 1st guard frame builds consistency; 2nd raises GUARD
+  const g1 = fsm.step({ nowMs: 100, confidence: 0.85, isShieldCandidate: true, isStrikeCandidate: false });
+  assert.equal(g1.state, 'IDLE');
+  assert.equal(g1.isShieldRaised, false);
+
+  const g2 = fsm.step({ nowMs: 133, confidence: 0.85, isShieldCandidate: true, isStrikeCandidate: false });
+  assert.equal(g2.state, 'GUARD');
+  assert.equal(g2.isShieldRaised, true);
+
+  // Strike triggers once and blocks repeat swings during 310ms cooldown
+  const s1 = fsm.step({ nowMs: 200, confidence: 0.85, isShieldCandidate: false, isStrikeCandidate: true });
+  assert.equal(s1.state, 'STRIKE');
+  assert.equal(s1.shouldTriggerStrike, true);
+
+  const blockedCooldown = fsm.step({
+    nowMs: 350,
+    confidence: 0.85,
+    isShieldCandidate: false,
+    isStrikeCandidate: true,
+  });
+  assert.equal(blockedCooldown.state, 'COOLDOWN');
+  assert.equal(blockedCooldown.shouldTriggerStrike, false);
+
+  // After cooldown elapses (> 310ms), strike can fire again
+  const s2 = fsm.step({ nowMs: 560, confidence: 0.85, isShieldCandidate: false, isStrikeCandidate: true });
+  assert.equal(s2.state, 'STRIKE');
+  assert.equal(s2.shouldTriggerStrike, true);
+
+  // Compute pose confidence helper sanity
+  assert.ok(computePoseConfidence([{ x: 0.5, y: 0.5, visibility: 0.9 }, { x: 0.4, y: 0.5, visibility: 0.7 }]) > 0.75);
+});
+

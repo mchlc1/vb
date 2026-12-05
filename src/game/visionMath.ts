@@ -24,6 +24,9 @@ export interface ArmGestureInput {
   isOpenPalm: boolean;
   isFist: boolean;
   justClosedFist: boolean;
+  confidence?: number;
+  minConfidence?: number;
+  swingSpeedThreshold?: number;
 }
 
 export interface ArmGestureResult {
@@ -39,19 +42,365 @@ export interface SkeletonDepthInput {
   rightHip?: Landmark2D;
 }
 
+export type GestureMachineState = 'IDLE' | 'GUARD' | 'STRIKE' | 'COOLDOWN';
+
+export interface HandPoseClassification {
+  isFist: boolean;
+  isOpenPalm: boolean;
+  curlRatio: number;
+  confidence: number;
+  valid: boolean;
+}
+
+export interface VisionCalibrationState {
+  calibrated: boolean;
+  progress: number; // 0..1
+  neutralCenterX: number;
+  baselineShoulderWidth: number;
+  swingSensitivity: number; // 0.7 (ketat) .. 1.0 (normal) .. 1.35 (sensitif)
+}
+
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
 /**
- * Computes lateral movement direction from raw (unmirrored) Pose shoulder center X.
- * In mirrored self-view (mirroredX = 1 - rawX):
- * - Body leans/moves LEFT  (mirroredX < 0.5, rawX > 0.5) => negative (-1, Mundur)
- * - Body leans/moves RIGHT (mirroredX > 0.5, rawX < 0.5) => positive (+1, Maju)
+ * Velocity-adaptive exponential smoothing filter (lightweight One-Euro inspired):
+ * - Smooths strongly at low speeds to eliminate micro-jitter & false swings.
+ * - Opens cutoff at high velocities so rapid strikes suffer near-zero latency.
  */
-export function computeBodyMoveDir(rawShoulderCenterX: number, deadzone = 0.05): number {
-  const mirroredX = 1 - rawShoulderCenterX;
-  const offset = mirroredX - 0.5;
+export class TemporalLandmarkFilter {
+  private prev: Landmark2D | null = null;
+
+  reset(): void {
+    this.prev = null;
+  }
+
+  update(sample: Landmark2D | undefined, dtSec: number): Landmark2D | undefined {
+    if (!sample) {
+      this.prev = null;
+      return undefined;
+    }
+    if (!this.prev) {
+      this.prev = { ...sample };
+      return { ...sample };
+    }
+
+    const safeDt = clamp(dtSec, 0.005, 0.15);
+    const speed = Math.hypot(sample.x - this.prev.x, sample.y - this.prev.y) / safeDt;
+    // Cutoff ramps smoothly from 4.5Hz (idle) up to 24Hz (fast arm strike)
+    const cutoffHz = clamp(4.5 + speed * 8.0, 4.5, 24.0);
+    const rc = 1 / (2 * Math.PI * cutoffHz);
+    const alpha = clamp(safeDt / (rc + safeDt), 0.18, 0.92);
+
+    const next: Landmark2D = {
+      x: this.prev.x + (sample.x - this.prev.x) * alpha,
+      y: this.prev.y + (sample.y - this.prev.y) * alpha,
+      z:
+        sample.z !== undefined && this.prev.z !== undefined
+          ? this.prev.z + (sample.z - this.prev.z) * alpha
+          : sample.z,
+      visibility:
+        sample.visibility !== undefined && this.prev.visibility !== undefined
+          ? this.prev.visibility + (sample.visibility - this.prev.visibility) * 0.45
+          : sample.visibility,
+    };
+    this.prev = next;
+    return { ...next };
+  }
+}
+
+/**
+ * Computes average visibility confidence across critical upper-body landmarks.
+ */
+export function computePoseConfidence(landmarks: Array<Landmark2D | undefined>): number {
+  let sum = 0;
+  let count = 0;
+  for (const lm of landmarks) {
+    if (!lm) continue;
+    sum += clamp(lm.visibility ?? 0.5, 0, 1);
+    count += 1;
+  }
+  return count > 0 ? sum / count : 0;
+}
+
+/**
+ * Classifies Hand landmarks into Fist vs Open Palm with confidence gating and hysteresis.
+ * Uses finger-tip vs PIP joint radial ratios relative to wrist -> MCP9 palm scale.
+ */
+export function classifyHandPose(
+  landmarks: Landmark2D[] | null | undefined,
+  handConfidence = 1.0,
+  prev: { isFist: boolean; isOpenPalm: boolean } = { isFist: false, isOpenPalm: false },
+  minConfidence = 0.52
+): HandPoseClassification {
+  if (!landmarks || landmarks.length < 21 || handConfidence < minConfidence) {
+    return {
+      isFist: false,
+      isOpenPalm: false,
+      curlRatio: 0,
+      confidence: clamp(handConfidence, 0, 1),
+      valid: false,
+    };
+  }
+
+  const wrist = landmarks[0];
+  const mcp9 = landmarks[9];
+  const palmScale = Math.max(0.05, Math.hypot(mcp9.x - wrist.x, mcp9.y - wrist.y));
+
+  // Finger pairs: [PIP, TIP] for index, middle, ring, pinky
+  const fingerPairs: Array<[number, number]> = [
+    [6, 8],
+    [10, 12],
+    [14, 16],
+    [18, 20],
+  ];
+
+  let closedCount = 0;
+  let extendedCount = 0;
+  let normalizedTipSum = 0;
+
+  for (const [pipIdx, tipIdx] of fingerPairs) {
+    const pipDist = Math.hypot(landmarks[pipIdx].x - wrist.x, landmarks[pipIdx].y - wrist.y) / palmScale;
+    const tipDist = Math.hypot(landmarks[tipIdx].x - wrist.x, landmarks[tipIdx].y - wrist.y) / palmScale;
+    normalizedTipSum += tipDist;
+
+    // Closed finger: tip folds close to wrist or closer than/barely past PIP
+    const enterFistThresh = prev.isFist ? 1.44 : 1.28;
+    if (tipDist < enterFistThresh || tipDist <= pipDist * 1.04) {
+      closedCount += 1;
+    }
+
+    // Extended finger: tip reaches well beyond PIP and palm
+    const enterPalmThresh = prev.isOpenPalm ? 1.56 : 1.72;
+    if (tipDist > enterPalmThresh && tipDist > pipDist * 1.16) {
+      extendedCount += 1;
+    }
+  }
+
+  const avgTipRatio = normalizedTipSum / 4;
+  // Map average tip distance into a 0 (open) .. 1 (tight fist) curl score
+  const curlRatio = clamp((2.05 - avgTipRatio) / 0.95, 0, 1);
+
+  const isFist = closedCount >= 3 && curlRatio >= (prev.isFist ? 0.48 : 0.62);
+  const isOpenPalm = !isFist && extendedCount >= 4 && curlRatio <= (prev.isOpenPalm ? 0.36 : 0.24);
+
+  return {
+    isFist,
+    isOpenPalm,
+    curlRatio,
+    confidence: clamp(handConfidence, 0, 1),
+    valid: true,
+  };
+}
+
+/**
+ * Maintains neutral posture calibration (neutral shoulder center X and baseline shoulder width)
+ * with adaptive stationary drift compensation and explicit recalibration support.
+ */
+export class AdaptiveCalibrationTracker {
+  private centerSamples: number[] = [];
+  private widthSamples: number[] = [];
+  private neutralCenterX = 0.5;
+  private baselineShoulderWidth = 0;
+  private swingSensitivity = 1.0;
+  private readonly requiredSamples: number;
+
+  constructor(requiredSamples = 14) {
+    this.requiredSamples = Math.max(4, requiredSamples);
+  }
+
+  reset(keepSensitivity = true): void {
+    this.centerSamples = [];
+    this.widthSamples = [];
+    this.neutralCenterX = 0.5;
+    this.baselineShoulderWidth = 0;
+    if (!keepSensitivity) {
+      this.swingSensitivity = 1.0;
+    }
+  }
+
+  setSwingSensitivity(sensitivity: number): void {
+    if (Number.isFinite(sensitivity)) {
+      this.swingSensitivity = clamp(sensitivity, 0.65, 1.45);
+    }
+  }
+
+  update(
+    leftShoulder: Landmark2D | undefined,
+    rightShoulder: Landmark2D | undefined,
+    poseConfidence: number
+  ): VisionCalibrationState {
+    if (leftShoulder && rightShoulder && poseConfidence >= 0.45) {
+      const centerX = (leftShoulder.x + rightShoulder.x) * 0.5;
+      const shoulderWidth = Math.hypot(
+        leftShoulder.x - rightShoulder.x,
+        leftShoulder.y - rightShoulder.y
+      );
+
+      if (shoulderWidth > 0.05 && centerX > 0.12 && centerX < 0.88) {
+        if (this.widthSamples.length < this.requiredSamples) {
+          this.centerSamples.push(centerX);
+          this.widthSamples.push(shoulderWidth);
+          this.neutralCenterX =
+            this.centerSamples.reduce((a, b) => a + b, 0) / this.centerSamples.length;
+          this.baselineShoulderWidth =
+            this.widthSamples.reduce((a, b) => a + b, 0) / this.widthSamples.length;
+        } else if (
+          this.baselineShoulderWidth > 0 &&
+          Math.abs(shoulderWidth / this.baselineShoulderWidth - 1) < 0.05 &&
+          Math.abs(centerX - this.neutralCenterX) < 0.045
+        ) {
+          // Gentle adaptive tracking only when user stands calmly near calibrated neutral
+          this.baselineShoulderWidth =
+            this.baselineShoulderWidth * 0.992 + shoulderWidth * 0.008;
+          this.neutralCenterX = this.neutralCenterX * 0.994 + centerX * 0.006;
+        }
+      }
+    }
+
+    return this.getState();
+  }
+
+  getState(): VisionCalibrationState {
+    const progress = clamp(this.widthSamples.length / this.requiredSamples, 0, 1);
+    return {
+      calibrated: this.widthSamples.length >= this.requiredSamples,
+      progress,
+      neutralCenterX: this.neutralCenterX,
+      baselineShoulderWidth: this.baselineShoulderWidth,
+      swingSensitivity: this.swingSensitivity,
+    };
+  }
+}
+
+export interface GestureFsmInput {
+  nowMs: number;
+  confidence: number;
+  isShieldCandidate: boolean;
+  isStrikeCandidate: boolean;
+}
+
+export interface GestureFsmOutput {
+  state: GestureMachineState;
+  isShieldRaised: boolean;
+  shouldTriggerStrike: boolean;
+}
+
+/**
+ * Deterministic finite-state machine for gesture transitions with confidence gating,
+ * guard hysteresis, and post-strike cooldown to eliminate false positives.
+ */
+export class GestureStateMachine {
+  private machineState: GestureMachineState = 'IDLE';
+  private lastStrikeAtMs = -10_000;
+  private guardConsistentFrames = 0;
+  private guardDropFrames = 0;
+  private strikeConsistentFrames = 0;
+
+  private readonly minConfidence: number;
+  private readonly cooldownMs: number;
+
+  constructor(minConfidence = 0.45, cooldownMs = 310) {
+    this.minConfidence = minConfidence;
+    this.cooldownMs = cooldownMs;
+  }
+
+  reset(): void {
+    this.machineState = 'IDLE';
+    this.lastStrikeAtMs = -10_000;
+    this.guardConsistentFrames = 0;
+    this.guardDropFrames = 0;
+    this.strikeConsistentFrames = 0;
+  }
+
+  getState(): GestureMachineState {
+    return this.machineState;
+  }
+
+  step(input: GestureFsmInput): GestureFsmOutput {
+    if (input.confidence < this.minConfidence) {
+      this.guardConsistentFrames = 0;
+      this.strikeConsistentFrames = 0;
+      this.guardDropFrames += 1;
+      if (this.guardDropFrames >= 3) {
+        this.machineState = 'IDLE';
+      }
+      return {
+        state: this.machineState,
+        isShieldRaised: this.machineState === 'GUARD',
+        shouldTriggerStrike: false,
+      };
+    }
+
+    const cooldownElapsed = input.nowMs - this.lastStrikeAtMs;
+    if (this.machineState === 'COOLDOWN' || this.machineState === 'STRIKE') {
+      if (cooldownElapsed < this.cooldownMs) {
+        this.machineState = cooldownElapsed < 95 ? 'STRIKE' : 'COOLDOWN';
+        return {
+          state: this.machineState,
+          isShieldRaised: false,
+          shouldTriggerStrike: false,
+        };
+      }
+      this.machineState = 'IDLE';
+    }
+
+    if (input.isStrikeCandidate) {
+      this.strikeConsistentFrames += 1;
+    } else {
+      this.strikeConsistentFrames = 0;
+    }
+
+    // Immediate swing if cooldown elapsed and clear fast strike detected
+    if (input.isStrikeCandidate && cooldownElapsed >= this.cooldownMs) {
+      this.lastStrikeAtMs = input.nowMs;
+      this.machineState = 'STRIKE';
+      this.guardConsistentFrames = 0;
+      this.guardDropFrames = 0;
+      return {
+        state: 'STRIKE',
+        isShieldRaised: false,
+        shouldTriggerStrike: true,
+      };
+    }
+
+    // Guard hysteresis: require 2 steady frames to raise guard, 2 dropped frames to lower
+    if (input.isShieldCandidate) {
+      this.guardConsistentFrames += 1;
+      this.guardDropFrames = 0;
+      if (this.guardConsistentFrames >= 2 || this.machineState === 'GUARD') {
+        this.machineState = 'GUARD';
+      }
+    } else {
+      this.guardConsistentFrames = 0;
+      this.guardDropFrames += 1;
+      if (this.guardDropFrames >= 2) {
+        this.machineState = 'IDLE';
+      }
+    }
+
+    return {
+      state: this.machineState,
+      isShieldRaised: this.machineState === 'GUARD',
+      shouldTriggerStrike: false,
+    };
+  }
+}
+
+/**
+ * Computes lateral movement direction from raw (unmirrored) Pose shoulder center X.
+ * Supports optional calibrated neutralCenterX (defaults to 0.5 for backward compatibility).
+ * In mirrored self-view (mirroredOffset = neutralCenterX - rawShoulderCenterX):
+ * - Body leans/moves LEFT  (rawX > neutralCenterX) => negative (-1, Mundur)
+ * - Body leans/moves RIGHT (rawX < neutralCenterX) => positive (+1, Maju)
+ */
+export function computeBodyMoveDir(
+  rawShoulderCenterX: number,
+  deadzone = 0.05,
+  neutralCenterX = 0.5
+): number {
+  const offset = neutralCenterX - rawShoulderCenterX;
   if (Math.abs(offset) <= deadzone) return 0;
   const active = offset - Math.sign(offset) * deadzone;
   return clamp(active * 6.5, -1, 1);
@@ -199,10 +548,19 @@ export function computeArmTrackingAngles(
  * Classifies raised-hand shield guard vs arm-swing sword strike:
  * - Raising either hand/arm up (near or above shoulder height) while held steady raises the shield!
  * - Swinging the arm briskly triggers a sword strike (and releases single-arm guard).
+ * - Respects optional confidence gate & configurable swing threshold.
  */
 export function evaluateArmGestures(input: ArmGestureInput): ArmGestureResult {
-  const SWING_SPEED_THRESHOLD = 1.6;
-  const STEADY_GUARD_MAX_SPEED = 1.45;
+  const minConf = input.minConfidence ?? 0.35;
+  if (input.confidence !== undefined && input.confidence < minConf) {
+    return {
+      isShieldRaised: false,
+      shouldSwing: false,
+    };
+  }
+
+  const SWING_SPEED_THRESHOLD = input.swingSpeedThreshold ?? 1.6;
+  const STEADY_GUARD_MAX_SPEED = Math.min(1.45, SWING_SPEED_THRESHOLD * 0.9);
 
   const isSwingingArm = input.armSpeed >= SWING_SPEED_THRESHOLD;
 

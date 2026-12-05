@@ -7,6 +7,13 @@ import { createProceduralTextures } from './materials';
 import { buildRomanColosseumPopulation } from './romanProps';
 import { type DuelState } from './combatEngine';
 import { type ArmTrackingTarget } from './visionMath';
+import {
+  FixedRingPool,
+  FpsMonitor,
+  getGraphicsQualitySpec,
+  type GraphicsQualityId,
+  type RenderMetricsSnapshot,
+} from './renderConfig';
 
 interface SparkParticle {
   active: boolean;
@@ -19,6 +26,15 @@ interface SparkParticle {
   life: number;
   maxLife: number;
   scale: number;
+  color: THREE.Color;
+}
+
+interface ShockwaveSlot {
+  active: boolean;
+  x: number;
+  y: number;
+  life: number;
+  duration: number;
   color: THREE.Color;
 }
 
@@ -35,12 +51,20 @@ interface DustMote {
 export interface ArenaSceneHandle {
   spawnSparkBurst: (x: number, y: number, colorHex: number, count: number, speed?: number) => void;
   spawnShockwave: (x: number, y: number, colorHex: number) => void;
+  setQuality: (quality: GraphicsQualityId) => void;
+  getRenderMetrics: () => RenderMetricsSnapshot;
   dispose: () => void;
 }
 
 const _dummyObj = new THREE.Object3D();
 const _camTarget = new THREE.Vector3();
 const _camGoal = new THREE.Vector3();
+const _portalParentMat = new THREE.Matrix4();
+const _portalLocalMat = new THREE.Matrix4();
+const _portalWorldMat = new THREE.Matrix4();
+const _portalPos = new THREE.Vector3();
+const _portalQuat = new THREE.Quaternion();
+const _portalScale = new THREE.Vector3(1, 1, 1);
 
 function detectSoftwareGl(): boolean {
   try {
@@ -61,9 +85,13 @@ export function mountArenaScene(
   container: HTMLElement,
   getState: () => DuelState,
   onStep: (dt: number, rawDt: number) => void,
-  getArmOverride?: () => ArmTrackingTarget | undefined
+  getArmOverride?: () => ArmTrackingTarget | undefined,
+  initialQuality: GraphicsQualityId = 'high'
 ): ArenaSceneHandle {
   const isSoftwareGl = detectSoftwareGl();
+  let activeQuality: GraphicsQualityId = initialQuality;
+  let activeQualitySpec = getGraphicsQualitySpec(initialQuality);
+  let effectiveShadows = !isSoftwareGl && activeQualitySpec.shadowsEnabled;
 
   const renderer = new THREE.WebGLRenderer({
     antialias: !isSoftwareGl,
@@ -72,9 +100,11 @@ export function mountArenaScene(
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
-  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(
+    isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, activeQualitySpec.maxPixelRatio)
+  );
   renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
-  renderer.shadowMap.enabled = !isSoftwareGl;
+  renderer.shadowMap.enabled = effectiveShadows;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.domElement.style.display = 'block';
   renderer.domElement.style.width = '100%';
@@ -101,7 +131,7 @@ export function mountArenaScene(
   const roomEnv = new RoomEnvironment();
   const envRT = pmremGenerator.fromScene(roomEnv, 0.04);
   scene.environment = envRT.texture;
-  scene.environmentIntensity = 0.24;
+  scene.environmentIntensity = activeQualitySpec.envMapIntensity;
   roomEnv.dispose();
   pmremGenerator.dispose();
 
@@ -118,8 +148,8 @@ export function mountArenaScene(
 
   const sunLight = new THREE.DirectionalLight(0xffcb78, 3.25);
   sunLight.position.copy(SUN_POSITION);
-  sunLight.castShadow = !isSoftwareGl;
-  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.castShadow = effectiveShadows;
+  sunLight.shadow.mapSize.set(activeQualitySpec.shadowMapSize, activeQualitySpec.shadowMapSize);
   sunLight.shadow.radius = 1.5;
   sunLight.shadow.camera.near = 2;
   sunLight.shadow.camera.far = 48;
@@ -146,10 +176,14 @@ export function mountArenaScene(
 
   // Procedural Historical Roman Textures
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
-  const textures = createProceduralTextures(maxAniso);
+  const textures = createProceduralTextures(Math.min(maxAniso, activeQualitySpec.anisotropyCap));
 
   const trackedGeos: THREE.BufferGeometry[] = [];
   const trackedMats: THREE.Material[] = [];
+  const trackedInstanced: THREE.InstancedMesh[] = [];
+  const shadowCasters: THREE.Object3D[] = [];
+  const shadowReceivers: THREE.Object3D[] = [];
+
   const trackG = <T extends THREE.BufferGeometry>(g: T): T => {
     trackedGeos.push(g);
     return g;
@@ -157,6 +191,20 @@ export function mountArenaScene(
   const trackM = <T extends THREE.Material>(m: T): T => {
     trackedMats.push(m);
     return m;
+  };
+  const trackI = <T extends THREE.InstancedMesh>(inst: T): T => {
+    trackedInstanced.push(inst);
+    return inst;
+  };
+  const markCastReceive = (obj: THREE.Object3D, cast: boolean, receive: boolean) => {
+    if (cast) {
+      obj.castShadow = effectiveShadows;
+      shadowCasters.push(obj);
+    }
+    if (receive) {
+      obj.receiveShadow = effectiveShadows;
+      shadowReceivers.push(obj);
+    }
   };
 
   // Authentic Roman Stone, Sand, Timber & Bronze Materials
@@ -221,7 +269,7 @@ export function mountArenaScene(
   );
   outerEarth.rotation.x = -Math.PI / 2;
   outerEarth.position.y = -0.18;
-  outerEarth.receiveShadow = !isSoftwareGl;
+  markCastReceive(outerEarth, false, true);
   romanGroup.add(outerEarth);
 
   // 2. Compacted Gladiator Harena Sand Floor (top surface y = 0)
@@ -237,15 +285,14 @@ export function mountArenaScene(
   );
   const sandFloor = new THREE.Mesh(trackG(new THREE.CylinderGeometry(11.6, 11.7, 0.24, 56)), sandFloorMat);
   sandFloor.position.y = -0.12;
-  sandFloor.receiveShadow = !isSoftwareGl;
+  markCastReceive(sandFloor, false, true);
   romanGroup.add(sandFloor);
 
   // Carved Stone Arena Curb Ring around the sand pit
   const curbRing = new THREE.Mesh(trackG(new THREE.TorusGeometry(11.55, 0.22, 10, 56)), warmStoneMat);
   curbRing.rotation.x = Math.PI / 2;
   curbRing.position.y = 0.04;
-  curbRing.castShadow = !isSoftwareGl;
-  curbRing.receiveShadow = !isSoftwareGl;
+  markCastReceive(curbRing, true, true);
   romanGroup.add(curbRing);
 
   // 3. Podium Wall & Three Vaulted Underground / Vomitoria Entrances
@@ -256,9 +303,8 @@ export function mountArenaScene(
   const PODIUM_SEGMENTS = 30;
   const portalAngles = [Math.PI * 0.62, Math.PI, Math.PI * 1.38];
   const podiumWallGeo = trackG(new THREE.BoxGeometry(1.92, 1.55, 0.95));
-  const podiumInst = new THREE.InstancedMesh(podiumWallGeo, travertineMat, PODIUM_SEGMENTS);
-  podiumInst.castShadow = !isSoftwareGl;
-  podiumInst.receiveShadow = !isSoftwareGl;
+  const podiumInst = trackI(new THREE.InstancedMesh(podiumWallGeo, travertineMat, PODIUM_SEGMENTS));
+  markCastReceive(podiumInst, true, true);
 
   // Grounded podium perimeter cast & ambient-occlusion shadow strip on the sand
   const archOcclMat = trackM(
@@ -272,7 +318,7 @@ export function mountArenaScene(
     })
   );
   const podiumShadowGeo = trackG(new THREE.PlaneGeometry(2.5, 2.85));
-  const podiumShadowInst = new THREE.InstancedMesh(podiumShadowGeo, archOcclMat, PODIUM_SEGMENTS);
+  const podiumShadowInst = trackI(new THREE.InstancedMesh(podiumShadowGeo, archOcclMat, PODIUM_SEGMENTS));
 
   let podiumCount = 0;
   for (let i = 0; i < PODIUM_SEGMENTS; i++) {
@@ -334,41 +380,46 @@ export function mountArenaScene(
     })
   );
 
+  const portcullisBarInst = trackI(
+    new THREE.InstancedMesh(portcullisBarGeo, bronzeMat, portalAngles.length * 7)
+  );
+  markCastReceive(portcullisBarInst, true, false);
+  let barIdx = 0;
+
   portalAngles.forEach((angle) => {
     const portalGroup = new THREE.Group();
     const r = 11.95;
-    portalGroup.position.set(Math.sin(angle) * r, 0, Math.cos(angle) * r);
+    const px = Math.sin(angle) * r;
+    const pz = Math.cos(angle) * r;
+    const portalRotY = angle + Math.PI;
+    portalGroup.position.set(px, 0, pz);
     // Point local +Z inward toward arena center (0,0,0)
-    portalGroup.rotation.y = angle + Math.PI;
+    portalGroup.rotation.y = portalRotY;
 
     const lJamb = new THREE.Mesh(jambGeo, travertineMat);
     lJamb.position.set(-1.14, 1.15, 0.08);
-    lJamb.castShadow = !isSoftwareGl;
-    lJamb.receiveShadow = !isSoftwareGl;
+    markCastReceive(lJamb, true, true);
     portalGroup.add(lJamb);
 
     const rJamb = new THREE.Mesh(jambGeo, travertineMat);
     rJamb.position.set(1.14, 1.15, 0.08);
-    rJamb.castShadow = !isSoftwareGl;
-    rJamb.receiveShadow = !isSoftwareGl;
+    markCastReceive(rJamb, true, true);
     portalGroup.add(rJamb);
 
     const corniceCap = new THREE.Mesh(lintelGeo, warmStoneMat);
     corniceCap.position.set(0, 3.25, 0.12);
-    corniceCap.castShadow = !isSoftwareGl;
-    corniceCap.receiveShadow = !isSoftwareGl;
+    markCastReceive(corniceCap, true, true);
     portalGroup.add(corniceCap);
 
     const arch = new THREE.Mesh(portalArchGeo, travertineMat);
     arch.position.set(0, 2.15, 0.42);
-    arch.castShadow = !isSoftwareGl;
-    arch.receiveShadow = !isSoftwareGl;
+    markCastReceive(arch, true, true);
     portalGroup.add(arch);
 
     // Recessed shadowed tunnel opening + dark soffit ceiling behind the stone jambs & arch
     const recess = new THREE.Mesh(tunnelRecessGeo, darkStoneMat);
     recess.position.set(0, 1.12, -0.35);
-    recess.receiveShadow = !isSoftwareGl;
+    markCastReceive(recess, false, true);
     portalGroup.add(recess);
 
     const archSoffit = new THREE.Mesh(archSoffitGeo, darkStoneMat);
@@ -388,29 +439,35 @@ export function mountArenaScene(
       portalGroup.add(jambShadow);
     }
 
-    // Raised bronze/iron portcullis grate framed inside the arch
+    // Batched bronze/iron portcullis grate framed inside the arch (1 draw call across all 3 portals)
+    _portalParentMat.makeRotationY(portalRotY);
+    _portalParentMat.setPosition(px, 0, pz);
+    _portalQuat.identity();
     for (let b = -3; b <= 3; b++) {
-      const bar = new THREE.Mesh(portcullisBarGeo, bronzeMat);
-      bar.position.set(b * 0.24, 2.05, 0.12);
-      bar.castShadow = !isSoftwareGl;
-      portalGroup.add(bar);
+      _portalPos.set(b * 0.24, 2.05, 0.12);
+      _portalLocalMat.compose(_portalPos, _portalQuat, _portalScale);
+      _portalWorldMat.multiplyMatrices(_portalParentMat, _portalLocalMat);
+      portcullisBarInst.setMatrixAt(barIdx++, _portalWorldMat);
     }
 
     romanGroup.add(portalGroup);
   });
+  portcullisBarInst.computeBoundingSphere();
+  romanGroup.add(portcullisBarInst);
 
   // 4. Four Enormous Concentric Stone Seating Terraces (Cavea)
   const TIER_RADII = [12.6, 14.0, 15.4, 16.8];
   const TIER_HEIGHTS = [1.85, 2.75, 3.65, 4.55];
   const TIER_SEGMENTS = 30;
   const seatBlockGeo = trackG(new THREE.BoxGeometry(2.75, 1.05, 1.5));
-  const seatInst = new THREE.InstancedMesh(
-    seatBlockGeo,
-    warmStoneMat,
-    TIER_RADII.length * TIER_SEGMENTS
+  const seatInst = trackI(
+    new THREE.InstancedMesh(
+      seatBlockGeo,
+      warmStoneMat,
+      TIER_RADII.length * TIER_SEGMENTS
+    )
   );
-  seatInst.castShadow = !isSoftwareGl;
-  seatInst.receiveShadow = !isSoftwareGl;
+  markCastReceive(seatInst, true, true);
 
   let seatIdx = 0;
   for (let tier = 0; tier < TIER_RADII.length; tier++) {
@@ -438,28 +495,24 @@ export function mountArenaScene(
   const halfColGeo = trackG(new THREE.CylinderGeometry(0.28, 0.32, 3.7, 10));
   const archGeo = trackG(new THREE.TorusGeometry(1.42, 0.28, 8, 18, Math.PI));
 
-  const pierInst = new THREE.InstancedMesh(pierGeo, travertineMat, PIER_COUNT * 2);
-  const colInst = new THREE.InstancedMesh(halfColGeo, warmStoneMat, PIER_COUNT * 2);
-  const archInst = new THREE.InstancedMesh(archGeo, travertineMat, BAY_COUNT * 2);
-  pierInst.castShadow = !isSoftwareGl;
-  pierInst.receiveShadow = !isSoftwareGl;
-  colInst.castShadow = !isSoftwareGl;
-  colInst.receiveShadow = !isSoftwareGl;
-  archInst.castShadow = !isSoftwareGl;
-  archInst.receiveShadow = !isSoftwareGl;
+  const pierInst = trackI(new THREE.InstancedMesh(pierGeo, travertineMat, PIER_COUNT * 2));
+  const colInst = trackI(new THREE.InstancedMesh(halfColGeo, warmStoneMat, PIER_COUNT * 2));
+  const archInst = trackI(new THREE.InstancedMesh(archGeo, travertineMat, BAY_COUNT * 2));
+  markCastReceive(pierInst, true, true);
+  markCastReceive(colInst, true, true);
+  markCastReceive(archInst, true, true);
 
   // Base contact & directional shadow strips beneath every pier and engaged column
   const colShadowGeo = trackG(new THREE.PlaneGeometry(1.7, 2.45));
-  const colShadowInst = new THREE.InstancedMesh(colShadowGeo, archOcclMat, PIER_COUNT * 2);
+  const colShadowInst = trackI(new THREE.InstancedMesh(colShadowGeo, archOcclMat, PIER_COUNT * 2));
 
   // Attic Story Wall & Velarium Wooden Masts along the 3rd upper level
   const atticGeo = trackG(new THREE.BoxGeometry(3.25, 2.75, 0.9));
-  const atticInst = new THREE.InstancedMesh(atticGeo, travertineMat, BAY_COUNT);
-  atticInst.castShadow = !isSoftwareGl;
-  atticInst.receiveShadow = !isSoftwareGl;
+  const atticInst = trackI(new THREE.InstancedMesh(atticGeo, travertineMat, BAY_COUNT));
+  markCastReceive(atticInst, true, true);
   const mastGeo = trackG(new THREE.CylinderGeometry(0.08, 0.1, 3.1, 6));
-  const mastInst = new THREE.InstancedMesh(mastGeo, timberMat, PIER_COUNT);
-  mastInst.castShadow = !isSoftwareGl;
+  const mastInst = trackI(new THREE.InstancedMesh(mastGeo, timberMat, PIER_COUNT));
+  markCastReceive(mastInst, true, false);
 
   let pIdx = 0;
   for (let tier = 0; tier < 2; tier++) {
@@ -589,8 +642,7 @@ export function mountArenaScene(
   for (const cy of [4.8, 8.6, 12.4, 15.3]) {
     const cornice = new THREE.Mesh(corniceGeo, corniceMat);
     cornice.position.y = cy;
-    cornice.castShadow = !isSoftwareGl;
-    cornice.receiveShadow = !isSoftwareGl;
+    markCastReceive(cornice, true, true);
     romanGroup.add(cornice);
 
     const underShadowBand = new THREE.Mesh(corniceUnderGeo, corniceUnderMat);
@@ -609,11 +661,11 @@ export function mountArenaScene(
     sunShadowDir,
     travertineMat,
     warmStoneMat,
-    !isSoftwareGl
+    effectiveShadows
   );
 
   // 6b. Build 14th-15th Century Majapahit Java Worlds (Kotaraja & Desa Sawah)
-  const majapahitWorlds = buildMajapahitWorlds(scene, textures, sunShadowDir, !isSoftwareGl);
+  const majapahitWorlds = buildMajapahitWorlds(scene, textures, sunShadowDir, effectiveShadows);
 
   // 7. Arena Duelists / Javanese Warriors
   const playerRig: FighterRig = createGladiatorRig(
@@ -626,7 +678,7 @@ export function mountArenaScene(
     textures.contactShadowMap,
     textures.castShadowOvalMap,
     sunShadowDir,
-    !isSoftwareGl
+    effectiveShadows
   );
   const botRig: FighterRig = createGladiatorRig(
     0x7f1d1d,
@@ -638,12 +690,12 @@ export function mountArenaScene(
     textures.contactShadowMap,
     textures.castShadowOvalMap,
     sunShadowDir,
-    !isSoftwareGl
+    effectiveShadows
   );
   scene.add(playerRig.root);
   scene.add(botRig.root);
 
-  // 8. Golden Afternoon Floating Dust Motes (80 motes, zero GC)
+  // 8. Golden Afternoon Floating Dust Motes (pooled up to 80 motes scaled by quality, zero GC)
   const DUST_COUNT = 80;
   const dustMotes: DustMote[] = Array.from({ length: DUST_COUNT }, (_, i) => ({
     x: ((i * 17) % 20) - 10,
@@ -663,8 +715,9 @@ export function mountArenaScene(
       depthWrite: false,
     })
   );
-  const dustMesh = new THREE.InstancedMesh(dustGeo, dustMat, DUST_COUNT);
+  const dustMesh = trackI(new THREE.InstancedMesh(dustGeo, dustMat, DUST_COUNT));
   dustMesh.frustumCulled = false;
+  dustMesh.count = activeQualitySpec.dustCount;
   scene.add(dustMesh);
 
   // 9. Pooled Blade Clash Spark Ring Buffer (64 instances, zero GC)
@@ -694,7 +747,7 @@ export function mountArenaScene(
       depthWrite: false,
     })
   );
-  const sparkMesh = new THREE.InstancedMesh(sparkGeo, sparkMat, MAX_SPARKS);
+  const sparkMesh = trackI(new THREE.InstancedMesh(sparkGeo, sparkMat, MAX_SPARKS));
   sparkMesh.frustumCulled = false;
   for (let i = 0; i < MAX_SPARKS; i++) {
     _dummyObj.position.set(0, -100, 0);
@@ -705,26 +758,44 @@ export function mountArenaScene(
   }
   scene.add(sparkMesh);
 
-  // Pooled Clash Shockwave Ring
+  // Pooled Clash Shockwave Ring Pool (4 simultaneous waves in 1 InstancedMesh draw call)
+  const MAX_SHOCKWAVES = 4;
+  const shockwavePool = new FixedRingPool<ShockwaveSlot>(MAX_SHOCKWAVES, () => ({
+    active: false,
+    x: 0,
+    y: 0,
+    life: 0,
+    duration: 0.2,
+    color: new THREE.Color(0xf59e0b),
+  }));
   const waveMat = trackM(
     new THREE.MeshBasicMaterial({
-      color: 0xf59e0b,
+      color: 0xffffff,
       transparent: true,
-      opacity: 0,
+      opacity: 0.72,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
   );
-  const shockwaveMesh = new THREE.Mesh(trackG(new THREE.RingGeometry(0.46, 0.54, 40)), waveMat);
-  shockwaveMesh.visible = false;
-  scene.add(shockwaveMesh);
-  let waveLife = 0;
-  const waveDuration = 0.18;
+  const shockwaveGeo = trackG(new THREE.RingGeometry(0.46, 0.54, 40));
+  const shockwaveInst = trackI(new THREE.InstancedMesh(shockwaveGeo, waveMat, MAX_SHOCKWAVES));
+  shockwaveInst.frustumCulled = false;
+  for (let i = 0; i < MAX_SHOCKWAVES; i++) {
+    _dummyObj.position.set(0, -100, 0);
+    _dummyObj.rotation.set(0, 0, 0);
+    _dummyObj.scale.set(0, 0, 0);
+    _dummyObj.updateMatrix();
+    shockwaveInst.setMatrixAt(i, _dummyObj.matrix);
+    shockwaveInst.setColorAt(i, shockwavePool.items[i].color);
+  }
+  if (shockwaveInst.instanceColor) shockwaveInst.instanceColor.needsUpdate = true;
+  scene.add(shockwaveInst);
 
   const spawnSparkBurst = (x: number, y: number, colorHex: number, count: number, speed = 7.5) => {
     for (let i = 0; i < count; i++) {
-      const p = sparks[sparkCursor];
+      const idx = sparkCursor;
+      const p = sparks[idx];
       sparkCursor = (sparkCursor + 1) % MAX_SPARKS;
       const theta = Math.random() * Math.PI * 2;
       const phi = (Math.random() - 0.35) * Math.PI;
@@ -740,18 +811,21 @@ export function mountArenaScene(
       p.life = p.maxLife;
       p.scale = 0.65 + Math.random() * 0.9;
       p.color.setHex(colorHex);
-      sparkMesh.setColorAt(sparkCursor === 0 ? MAX_SPARKS - 1 : sparkCursor - 1, p.color);
+      sparkMesh.setColorAt(idx, p.color);
     }
     if (sparkMesh.instanceColor) sparkMesh.instanceColor.needsUpdate = true;
   };
 
   const spawnShockwave = (x: number, y: number, colorHex: number) => {
-    shockwaveMesh.position.set(x, y, 0.25);
-    shockwaveMesh.scale.set(0.4, 0.4, 0.4);
-    waveMat.color.setHex(colorHex);
-    waveMat.opacity = 0.85;
-    shockwaveMesh.visible = true;
-    waveLife = waveDuration;
+    const { item, index } = shockwavePool.acquire();
+    item.active = true;
+    item.x = x;
+    item.y = y;
+    item.duration = 0.2;
+    item.life = item.duration;
+    item.color.setHex(colorHex);
+    shockwaveInst.setColorAt(index, item.color);
+    if (shockwaveInst.instanceColor) shockwaveInst.instanceColor.needsUpdate = true;
   };
 
   if (!isSoftwareGl) {
@@ -767,10 +841,61 @@ export function mountArenaScene(
   };
   window.addEventListener('resize', handleResize);
 
+  const handleContextLost = (e: Event) => {
+    e.preventDefault();
+  };
+  renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+
+  const fpsMonitor = new FpsMonitor(60);
   let frameId = 0;
   let disposed = false;
   let lastTickMs = performance.now();
   const startTickMs = lastTickMs;
+  let lastAmbientUpdateElapsed = -10;
+  let cachedDrawCalls = 0;
+  let cachedTriangles = 0;
+
+  const setQuality = (nextQuality: GraphicsQualityId) => {
+    const spec = getGraphicsQualitySpec(nextQuality);
+    activeQuality = nextQuality;
+    activeQualitySpec = spec;
+    effectiveShadows = !isSoftwareGl && spec.shadowsEnabled;
+
+    const w = container.clientWidth || window.innerWidth;
+    const h = container.clientHeight || window.innerHeight;
+    renderer.setPixelRatio(
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, spec.maxPixelRatio)
+    );
+    renderer.setSize(w, h);
+    renderer.shadowMap.enabled = effectiveShadows;
+    renderer.shadowMap.needsUpdate = true;
+
+    scene.environmentIntensity = spec.envMapIntensity;
+    sunLight.castShadow = effectiveShadows;
+    if (
+      sunLight.shadow.mapSize.x !== spec.shadowMapSize ||
+      sunLight.shadow.mapSize.y !== spec.shadowMapSize
+    ) {
+      sunLight.shadow.map?.dispose();
+      sunLight.shadow.map = null;
+      sunLight.shadow.mapSize.set(spec.shadowMapSize, spec.shadowMapSize);
+    }
+
+    for (let i = 0; i < shadowCasters.length; i++) {
+      shadowCasters[i].castShadow = effectiveShadows;
+    }
+    for (let i = 0; i < shadowReceivers.length; i++) {
+      shadowReceivers[i].receiveShadow = effectiveShadows;
+    }
+    population.setShadowsEnabled(effectiveShadows);
+    majapahitWorlds.setShadowsEnabled(effectiveShadows);
+    playerRig.setShadowsEnabled(effectiveShadows);
+    botRig.setShadowsEnabled(effectiveShadows);
+
+    dustMesh.count = spec.dustCount;
+    textures.setAnisotropy(spec.anisotropyCap);
+    lastAmbientUpdateElapsed = -10;
+  };
 
   function afterDraw(cb: () => void) {
     const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -797,8 +922,9 @@ export function mountArenaScene(
   }
 
   function updateVfx(dt: number, elapsed: number) {
-    // Update floating golden afternoon dust motes
-    for (let i = 0; i < DUST_COUNT; i++) {
+    // Update floating golden afternoon dust motes (bounded by quality dustCount)
+    const activeDust = Math.min(DUST_COUNT, activeQualitySpec.dustCount);
+    for (let i = 0; i < activeDust; i++) {
       const m = dustMotes[i];
       m.y += m.speed * dt;
       if (m.y > 7.5) m.y = 0.3;
@@ -843,13 +969,32 @@ export function mountArenaScene(
       sparkMesh.instanceMatrix.needsUpdate = true;
     }
 
-    if (waveLife > 0) {
-      waveLife -= dt;
-      const prog = 1 - Math.max(0, waveLife / waveDuration);
-      const scale = 0.6 + prog * 2.4;
-      shockwaveMesh.scale.set(scale, scale, scale);
-      waveMat.opacity = (1 - prog) * 0.62;
-      if (waveLife <= 0) shockwaveMesh.visible = false;
+    // Update pooled clash shockwaves in 1 batched InstancedMesh
+    let wavesChanged = false;
+    for (let i = 0; i < MAX_SHOCKWAVES; i++) {
+      const sw = shockwavePool.items[i];
+      if (!sw.active) continue;
+      wavesChanged = true;
+      sw.life -= dt;
+      if (sw.life <= 0) {
+        sw.active = false;
+        _dummyObj.position.set(0, -100, 0);
+        _dummyObj.rotation.set(0, 0, 0);
+        _dummyObj.scale.set(0, 0, 0);
+        _dummyObj.updateMatrix();
+        shockwaveInst.setMatrixAt(i, _dummyObj.matrix);
+        continue;
+      }
+      const prog = 1 - Math.max(0, sw.life / sw.duration);
+      const scale = (0.55 + prog * 2.45) * (1 - prog * 0.12);
+      _dummyObj.position.set(sw.x, sw.y, 0.25);
+      _dummyObj.rotation.set(0, 0, 0);
+      _dummyObj.scale.setScalar(scale);
+      _dummyObj.updateMatrix();
+      shockwaveInst.setMatrixAt(i, _dummyObj.matrix);
+    }
+    if (wavesChanged) {
+      shockwaveInst.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -878,13 +1023,16 @@ export function mountArenaScene(
     hemiLight.groundColor.setHex(spec.hemiGroundHex);
     hemiLight.intensity = spec.hemiIntensity;
     dustMat.color.setHex(locId === 'majapahit_desa' ? 0xdde5b6 : 0xffe4b5);
+    lastAmbientUpdateElapsed = -10;
   };
 
   function tick() {
     if (disposed) return;
     const nowMs = performance.now();
-    const rawDt = Math.max(0, (nowMs - lastTickMs) / 1000);
+    const rawDtMs = Math.max(0, nowMs - lastTickMs);
+    const rawDt = rawDtMs / 1000;
     lastTickMs = nowMs;
+    fpsMonitor.recordFrame(rawDtMs);
     const dt = Math.min(rawDt, 0.05);
     const elapsed = (nowMs - startTickMs) / 1000;
 
@@ -896,13 +1044,16 @@ export function mountArenaScene(
       applyLocationEnvironment(state.location);
     }
 
-    // Update fighters & active historical world
+    // Update fighters & active historical world (ambient background animations throttled by quality)
     playerRig.updatePose(state.player, dt, elapsed, 1, armOverride);
     botRig.updatePose(state.bot, dt, elapsed, -1);
-    if (state.location === 'colosseum') {
-      population.update(elapsed);
-    } else {
-      majapahitWorlds.update(elapsed, state.location);
+    if (elapsed - lastAmbientUpdateElapsed >= activeQualitySpec.ambientAnimIntervalSec) {
+      lastAmbientUpdateElapsed = elapsed;
+      if (state.location === 'colosseum') {
+        population.update(elapsed);
+      } else {
+        majapahitWorlds.update(elapsed, state.location);
+      }
     }
 
     // Update dust & combat sparks
@@ -942,6 +1093,8 @@ export function mountArenaScene(
     }
 
     renderer.render(scene, camera);
+    cachedDrawCalls = renderer.info.render.calls;
+    cachedTriangles = renderer.info.render.triangles;
 
     if (isSoftwareGl) {
       afterDraw(tick);
@@ -955,17 +1108,31 @@ export function mountArenaScene(
   return {
     spawnSparkBurst,
     spawnShockwave,
+    setQuality,
+    getRenderMetrics: () => {
+      const fpsStats = fpsMonitor.getStats();
+      return {
+        ...fpsStats,
+        drawCalls: cachedDrawCalls,
+        triangles: cachedTriangles,
+        quality: activeQuality,
+      };
+    },
     dispose: () => {
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       window.removeEventListener('resize', handleResize);
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+      scene.environment = null;
       playerRig.dispose();
       botRig.dispose();
       population.dispose();
       majapahitWorlds.dispose();
       textures.dispose();
       envRT.dispose();
+      sunLight.shadow.map?.dispose();
+      trackedInstanced.forEach((inst) => inst.dispose());
       trackedGeos.forEach((g) => g.dispose());
       trackedMats.forEach((m) => m.dispose());
       renderer.dispose();

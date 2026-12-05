@@ -7,16 +7,22 @@ import {
   MultiplayerRoomManager,
   type ClientTransport,
 } from './server/multiplayerRoomManager.ts';
-import { type ClientWsMessage, type ServerWsMessage } from './src/game/multiplayerProtocol.ts';
+import { ProgressionStore } from './server/progressionStore.ts';
+import { validateClientWsMessage, type ServerWsMessage } from './src/game/multiplayerProtocol.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
+
+interface AliveWebSocket extends WebSocket {
+  isAlive?: boolean;
+}
 
 async function bootstrap(): Promise<void> {
   const app = express();
   app.use(express.json());
 
   const roomManager = new MultiplayerRoomManager();
+  const progressionStore = new ProgressionStore();
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -26,10 +32,28 @@ async function bootstrap(): Promise<void> {
     res.json({ rooms: roomManager.listPublicRooms() });
   });
 
-  const httpServer = http.createServer(app);
-  const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+  app.get('/api/progression/leaderboard', (_req, res) => {
+    res.json({ entries: progressionStore.getLeaderboard(30) });
+  });
 
-  wss.on('connection', (ws: WebSocket) => {
+  app.post('/api/progression/sync', (req, res) => {
+    const result = progressionStore.upsertEntry(req.body);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json({ entry: result.entry, entries: progressionStore.getLeaderboard(30) });
+  });
+
+  const httpServer = http.createServer(app);
+  const wss = new WebSocketServer({
+    server: httpServer,
+    path: '/ws',
+    maxPayload: 8192,
+  });
+
+  wss.on('connection', (ws: AliveWebSocket) => {
+    ws.isAlive = true;
     const transport: ClientTransport = {
       send: (msg: ServerWsMessage) => {
         if (ws.readyState === WebSocket.OPEN) {
@@ -40,19 +64,25 @@ async function bootstrap(): Promise<void> {
 
     roomManager.registerConnection(transport);
 
+    ws.on('pong', () => {
+      ws.isAlive = true;
+    });
+
     ws.on('message', (rawData) => {
+      ws.isAlive = true;
       try {
         const text = typeof rawData === 'string' ? rawData : rawData.toString('utf8');
         if (text.length > 8192) {
           transport.send({ type: 'error', message: 'Payload terlalu besar.' });
           return;
         }
-        const parsed = JSON.parse(text) as ClientWsMessage;
-        if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') {
-          transport.send({ type: 'error', message: 'Format pesan tidak valid.' });
+        const parsed: unknown = JSON.parse(text);
+        const validated = validateClientWsMessage(parsed);
+        if (!validated.ok) {
+          transport.send({ type: 'error', message: validated.error });
           return;
         }
-        roomManager.handleMessage(transport, parsed);
+        roomManager.handleMessage(transport, validated.message);
       } catch {
         transport.send({ type: 'error', message: 'Gagal memproses pesan JSON.' });
       }
@@ -66,6 +96,22 @@ async function bootstrap(): Promise<void> {
       roomManager.unregisterConnection(transport);
     });
   });
+
+  const heartbeatInterval = setInterval(() => {
+    for (const client of wss.clients) {
+      const aliveWs = client as AliveWebSocket;
+      if (aliveWs.isAlive === false) {
+        aliveWs.terminate();
+        continue;
+      }
+      aliveWs.isAlive = false;
+      try {
+        aliveWs.ping();
+      } catch {
+        aliveWs.terminate();
+      }
+    }
+  }, 15_000);
 
   // Authoritative 60Hz multiplayer combat loop
   let lastTickMs = Date.now();
@@ -99,7 +145,9 @@ async function bootstrap(): Promise<void> {
   });
 
   const shutdown = () => {
+    clearInterval(heartbeatInterval);
     clearInterval(simInterval);
+    progressionStore.flushSync();
     wss.close();
     httpServer.close();
   };

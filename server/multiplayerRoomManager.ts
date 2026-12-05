@@ -17,6 +17,7 @@ import {
 } from '../src/game/locations.ts';
 import {
   serializeDuelSnapshot,
+  validateClientWsMessage,
   type ClientWsMessage,
   type LobbyPlayerInfo,
   type PlayerSlotNumber,
@@ -28,6 +29,7 @@ import {
 import {
   GLADIATOR_WEAPONS,
   getWeaponsForLocation,
+  type AttackDirection,
   type WeaponId,
 } from '../src/game/weapons.ts';
 
@@ -35,12 +37,33 @@ export interface ClientTransport {
   send: (msg: ServerWsMessage) => void;
 }
 
+export interface RoomManagerOptions {
+  disconnectGraceMs?: number;
+  staleRoomMs?: number;
+  gameoverIdleMs?: number;
+  maxInputsPerSec?: number;
+  maxControlMsgsPerSec?: number;
+}
+
 interface SlotInputState {
   moveDir: number;
   guardHeld: boolean;
   pendingAttack: boolean;
+  pendingHeavy: boolean;
+  pendingFeint: boolean;
   pendingDash: boolean;
+  attackDir: AttackDirection;
   lastSeq: number;
+  rejectedSeqCount: number;
+}
+
+interface TransportRateState {
+  inputWindowStart: number;
+  inputCount: number;
+  controlWindowStart: number;
+  controlCount: number;
+  droppedInputs: number;
+  lastWarningAt: number;
 }
 
 interface PlayerSlot {
@@ -63,6 +86,7 @@ interface RoomRecord {
   status: RoomStatus;
   createdAt: number;
   lastActivityAt: number;
+  lastGraceSecondsNotice: number | null;
   slots: {
     1: PlayerSlot | null;
     2: PlayerSlot | null;
@@ -75,8 +99,11 @@ interface RoomRecord {
 }
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const DISCONNECT_GRACE_MS = 10_000;
-const STALE_ROOM_MS = 30 * 60_000;
+const DEFAULT_DISCONNECT_GRACE_MS = 10_000;
+const DEFAULT_STALE_ROOM_MS = 30 * 60_000;
+const DEFAULT_GAMEOVER_IDLE_MS = 5 * 60_000;
+const DEFAULT_MAX_INPUTS_PER_SEC = 90;
+const DEFAULT_MAX_CONTROL_MSGS_PER_SEC = 25;
 
 function sanitizeName(raw: unknown, fallback: string): string {
   if (typeof raw !== 'string') return fallback;
@@ -130,8 +157,23 @@ function createEmptyInput(): SlotInputState {
     moveDir: 0,
     guardHeld: false,
     pendingAttack: false,
+    pendingHeavy: false,
+    pendingFeint: false,
     pendingDash: false,
+    attackDir: 'mid',
     lastSeq: 0,
+    rejectedSeqCount: 0,
+  };
+}
+
+function createRateState(now: number): TransportRateState {
+  return {
+    inputWindowStart: now,
+    inputCount: 0,
+    controlWindowStart: now,
+    controlCount: 0,
+    droppedInputs: 0,
+    lastWarningAt: 0,
   };
 }
 
@@ -152,15 +194,32 @@ export class MultiplayerRoomManager {
   private rooms = new Map<string, RoomRecord>();
   private clientRoomMap = new Map<string, { code: string; slot: PlayerSlotNumber }>();
   private transportClientMap = new Map<ClientTransport, string>();
+  private transportRates = new Map<ClientTransport, TransportRateState>();
   private lobbyWatchers = new Set<ClientTransport>();
 
-  registerConnection(transport: ClientTransport): void {
+  private readonly disconnectGraceMs: number;
+  private readonly staleRoomMs: number;
+  private readonly gameoverIdleMs: number;
+  private readonly maxInputsPerSec: number;
+  private readonly maxControlMsgsPerSec: number;
+
+  constructor(options: RoomManagerOptions = {}) {
+    this.disconnectGraceMs = options.disconnectGraceMs ?? DEFAULT_DISCONNECT_GRACE_MS;
+    this.staleRoomMs = options.staleRoomMs ?? DEFAULT_STALE_ROOM_MS;
+    this.gameoverIdleMs = options.gameoverIdleMs ?? DEFAULT_GAMEOVER_IDLE_MS;
+    this.maxInputsPerSec = options.maxInputsPerSec ?? DEFAULT_MAX_INPUTS_PER_SEC;
+    this.maxControlMsgsPerSec = options.maxControlMsgsPerSec ?? DEFAULT_MAX_CONTROL_MSGS_PER_SEC;
+  }
+
+  registerConnection(transport: ClientTransport, now = Date.now()): void {
     this.lobbyWatchers.add(transport);
+    this.transportRates.set(transport, createRateState(now));
     transport.send({ type: 'rooms:list', rooms: this.listPublicRooms() });
   }
 
   unregisterConnection(transport: ClientTransport, now = Date.now()): void {
     this.lobbyWatchers.delete(transport);
+    this.transportRates.delete(transport);
     const clientId = this.transportClientMap.get(transport);
     this.transportClientMap.delete(transport);
     if (!clientId) return;
@@ -185,7 +244,14 @@ export class MultiplayerRoomManager {
       slotObj.transport = null;
       slotObj.input.moveDir = 0;
       slotObj.input.guardHeld = false;
-      room.disconnectNotice = `${slotObj.name} terputus · menunggu sambung ulang...`;
+      slotObj.input.pendingAttack = false;
+      slotObj.input.pendingHeavy = false;
+      slotObj.input.pendingFeint = false;
+      slotObj.input.pendingDash = false;
+      slotObj.input.attackDir = 'mid';
+      const secs = Math.max(1, Math.ceil(this.disconnectGraceMs / 1000));
+      room.lastGraceSecondsNotice = secs;
+      room.disconnectNotice = `${slotObj.name} terputus · menunggu sambung ulang (${secs}d)...`;
       this.broadcastRoomState(room);
     }
   }
@@ -210,7 +276,35 @@ export class MultiplayerRoomManager {
     return out.slice(0, 16);
   }
 
-  handleMessage(transport: ClientTransport, msg: ClientWsMessage, now = Date.now()): void {
+  getSlotInputDiagnostics(
+    code: string,
+    slot: PlayerSlotNumber
+  ): { lastSeq: number; rejectedSeqCount: number } | null {
+    const room = this.rooms.get(normalizeCode(code));
+    const slotObj = room?.slots[slot];
+    if (!slotObj) return null;
+    return {
+      lastSeq: slotObj.input.lastSeq,
+      rejectedSeqCount: slotObj.input.rejectedSeqCount,
+    };
+  }
+
+  getTransportDroppedInputs(transport: ClientTransport): number {
+    return this.transportRates.get(transport)?.droppedInputs ?? 0;
+  }
+
+  handleMessage(transport: ClientTransport, rawMsg: unknown, now = Date.now()): void {
+    const validated = validateClientWsMessage(rawMsg);
+    if (!validated.ok) {
+      transport.send({ type: 'error', message: validated.error });
+      return;
+    }
+
+    const msg = validated.message;
+    if (!this.consumeRateQuota(transport, msg.type === 'duel:input', now)) {
+      return;
+    }
+
     switch (msg.type) {
       case 'ping':
         transport.send({ type: 'pong', ts: msg.ts });
@@ -237,7 +331,7 @@ export class MultiplayerRoomManager {
         this.handleSetLocation(transport, msg.location, now);
         break;
       case 'room:set_ready':
-        this.handleSetReady(transport, Boolean(msg.ready), now);
+        this.handleSetReady(transport, msg.ready, now);
         break;
       case 'room:rematch':
         this.handleRematch(transport, now);
@@ -254,24 +348,41 @@ export class MultiplayerRoomManager {
   tickRooms(dt: number, now = Date.now()): void {
     const safeDt = Math.min(0.05, Math.max(0, dt));
     for (const room of Array.from(this.rooms.values())) {
-      if (now - room.lastActivityAt > STALE_ROOM_MS) {
+      const bothDisconnected =
+        (!room.slots[1] || !room.slots[1].connected) &&
+        (!room.slots[2] || !room.slots[2].connected);
+      const idleLimit =
+        room.status === 'gameover'
+          ? bothDisconnected
+            ? Math.min(this.gameoverIdleMs, 30_000)
+            : this.gameoverIdleMs
+          : this.staleRoomMs;
+
+      if (now - room.lastActivityAt > idleLimit) {
         this.destroyRoom(room);
         continue;
       }
 
       if ((room.status === 'countdown' || room.status === 'playing') && room.duelState) {
-        // Check disconnect grace timeout
         const p1 = room.slots[1];
         const p2 = room.slots[2];
         const p1Expired =
-          p1 && !p1.connected && p1.disconnectedAt !== null && now - p1.disconnectedAt >= DISCONNECT_GRACE_MS;
+          p1 &&
+          !p1.connected &&
+          p1.disconnectedAt !== null &&
+          now - p1.disconnectedAt >= this.disconnectGraceMs;
         const p2Expired =
-          p2 && !p2.connected && p2.disconnectedAt !== null && now - p2.disconnectedAt >= DISCONNECT_GRACE_MS;
+          p2 &&
+          !p2.connected &&
+          p2.disconnectedAt !== null &&
+          now - p2.disconnectedAt >= this.disconnectGraceMs;
 
         if (p1Expired || p2Expired) {
           room.duelState.winner = p1Expired ? 'bot' : 'player';
           room.duelState.screen = 'gameover';
           room.status = 'gameover';
+          room.lastActivityAt = now;
+          room.lastGraceSecondsNotice = null;
           room.disconnectNotice = p1Expired
             ? `${p1?.name ?? 'Pemain 1'} keluar dari arena (Menang WO)`
             : `${p2?.name ?? 'Pemain 2'} keluar dari arena (Menang WO)`;
@@ -285,10 +396,29 @@ export class MultiplayerRoomManager {
           room.seq += 1;
           this.broadcastToRoom(room, {
             type: 'duel:state',
-            duel: serializeDuelSnapshot(room.duelState, room.seq, room.duelState.events),
+            duel: this.buildSnapshot(room, room.duelState.events, now),
           });
           this.broadcastRoomState(room);
           continue;
+        }
+
+        // Broadcast live remaining grace countdown seconds when a slot is disconnected
+        const disconnectedSlot =
+          p1 && !p1.connected && p1.disconnectedAt !== null
+            ? p1
+            : p2 && !p2.connected && p2.disconnectedAt !== null
+            ? p2
+            : null;
+        if (disconnectedSlot && disconnectedSlot.disconnectedAt !== null) {
+          const remainingSec = Math.max(
+            1,
+            Math.ceil((this.disconnectGraceMs - (now - disconnectedSlot.disconnectedAt)) / 1000)
+          );
+          if (room.lastGraceSecondsNotice !== remainingSec) {
+            room.lastGraceSecondsNotice = remainingSec;
+            room.disconnectNotice = `${disconnectedSlot.name} terputus · menunggu sambung ulang (${remainingSec}d)...`;
+            this.broadcastRoomState(room);
+          }
         }
 
         if (!p1 || !p2) continue;
@@ -298,17 +428,27 @@ export class MultiplayerRoomManager {
           moveDir: p1.input.moveDir,
           guardHeld: p1.input.guardHeld,
           attackJustPressed: p1.input.pendingAttack,
+          heavyAttackJustPressed: p1.input.pendingHeavy,
+          feintJustPressed: p1.input.pendingFeint,
           dashJustPressed: p1.input.pendingDash,
+          attackDirection: p1.input.attackDir,
         };
         const p2Inputs: PlayerActionInputs = {
           moveDir: p2.input.moveDir,
           guardHeld: p2.input.guardHeld,
           attackJustPressed: p2.input.pendingAttack,
+          heavyAttackJustPressed: p2.input.pendingHeavy,
+          feintJustPressed: p2.input.pendingFeint,
           dashJustPressed: p2.input.pendingDash,
+          attackDirection: p2.input.attackDir,
         };
         p1.input.pendingAttack = false;
+        p1.input.pendingHeavy = false;
+        p1.input.pendingFeint = false;
         p1.input.pendingDash = false;
         p2.input.pendingAttack = false;
+        p2.input.pendingHeavy = false;
+        p2.input.pendingFeint = false;
         p2.input.pendingDash = false;
 
         stepDuelSimulation(room.duelState, safeDt, {
@@ -328,6 +468,7 @@ export class MultiplayerRoomManager {
 
         if (room.duelState.screen === 'gameover') {
           room.status = 'gameover';
+          room.lastActivityAt = now;
           this.broadcastRoomState(room);
         }
 
@@ -342,7 +483,7 @@ export class MultiplayerRoomManager {
 
         if (shouldFlush) {
           room.seq += 1;
-          const snap = serializeDuelSnapshot(room.duelState, room.seq, room.pendingEvents);
+          const snap = this.buildSnapshot(room, room.pendingEvents, now);
           room.pendingEvents.length = 0;
           this.broadcastToRoom(room, { type: 'duel:state', duel: snap });
         }
@@ -357,6 +498,64 @@ export class MultiplayerRoomManager {
 
   getRoomDuelState(code: string): DuelState | null {
     return this.rooms.get(normalizeCode(code))?.duelState ?? null;
+  }
+
+  private consumeRateQuota(transport: ClientTransport, isInput: boolean, now: number): boolean {
+    let rate = this.transportRates.get(transport);
+    if (!rate) {
+      rate = createRateState(now);
+      this.transportRates.set(transport, rate);
+    }
+
+    if (isInput) {
+      if (now - rate.inputWindowStart >= 1000) {
+        rate.inputWindowStart = now;
+        rate.inputCount = 0;
+      }
+      rate.inputCount += 1;
+      if (rate.inputCount > this.maxInputsPerSec) {
+        rate.droppedInputs += 1;
+        if (now - rate.lastWarningAt >= 2000) {
+          rate.lastWarningAt = now;
+          transport.send({
+            type: 'error',
+            message: 'Frekuensi input melebihi batas server.',
+          });
+        }
+        return false;
+      }
+      return true;
+    }
+
+    if (now - rate.controlWindowStart >= 1000) {
+      rate.controlWindowStart = now;
+      rate.controlCount = 0;
+    }
+    rate.controlCount += 1;
+    if (rate.controlCount > this.maxControlMsgsPerSec) {
+      if (now - rate.lastWarningAt >= 2000) {
+        rate.lastWarningAt = now;
+        transport.send({
+          type: 'error',
+          message: 'Terlalu banyak permintaan. Tunggu sebentar.',
+        });
+      }
+      return false;
+    }
+    return true;
+  }
+
+  private buildSnapshot(room: RoomRecord, events: CombatEvent[], now: number) {
+    return serializeDuelSnapshot(
+      room.duelState!,
+      room.seq,
+      events,
+      {
+        1: room.slots[1]?.input.lastSeq ?? 0,
+        2: room.slots[2]?.input.lastSeq ?? 0,
+      },
+      now
+    );
   }
 
   private generateUniqueCode(): string {
@@ -421,6 +620,7 @@ export class MultiplayerRoomManager {
       status: 'waiting',
       createdAt: now,
       lastActivityAt: now,
+      lastGraceSecondsNotice: null,
       slots: { 1: slot1, 2: null },
       duelState: null,
       seq: 0,
@@ -464,11 +664,20 @@ export class MultiplayerRoomManager {
 
     if (existingSlotNum !== null) {
       const slotObj = room.slots[existingSlotNum]!;
+      const oldTransport = slotObj.transport;
+      if (oldTransport && oldTransport !== transport) {
+        this.transportClientMap.delete(oldTransport);
+      }
+      // Reset input sequence state when a new transport reconnects so client's fresh seq starts at 1 cleanly
+      if (oldTransport !== transport) {
+        slotObj.input = createEmptyInput();
+      }
       slotObj.transport = transport;
       slotObj.connected = true;
       slotObj.disconnectedAt = null;
       if (msg.name) slotObj.name = sanitizeName(msg.name, slotObj.name);
       room.lastActivityAt = now;
+      room.lastGraceSecondsNotice = null;
       room.disconnectNotice = null;
       this.clientRoomMap.set(clientId, { code, slot: existingSlotNum });
 
@@ -482,7 +691,7 @@ export class MultiplayerRoomManager {
       if (room.duelState && room.status !== 'waiting') {
         transport.send({
           type: 'duel:start',
-          duel: serializeDuelSnapshot(room.duelState, room.seq, []),
+          duel: this.buildSnapshot(room, [], now),
         });
       }
       return;
@@ -517,6 +726,7 @@ export class MultiplayerRoomManager {
     };
     room.slots[openSlot] = newSlot;
     room.lastActivityAt = now;
+    room.lastGraceSecondsNotice = null;
     room.disconnectNotice = null;
     this.clientRoomMap.set(clientId, { code, slot: openSlot });
 
@@ -598,7 +808,7 @@ export class MultiplayerRoomManager {
     }
   }
 
-  private removePlayerFromRoom(room: RoomRecord, slotNum: PlayerSlotNumber): void {
+  private removePlayerFromRoom(room: RoomRecord, slotNum: PlayerSlotNumber, now = Date.now()): void {
     const leaving = room.slots[slotNum];
     room.slots[slotNum] = null;
 
@@ -608,12 +818,14 @@ export class MultiplayerRoomManager {
       return;
     }
 
-    // If active match and one player intentionally left, award win or reset to waiting
+    // If active match and one player intentionally left, award win
     if ((room.status === 'countdown' || room.status === 'playing') && room.duelState) {
       const remainingSlot: PlayerSlotNumber = slotNum === 1 ? 2 : 1;
       room.duelState.winner = remainingSlot === 1 ? 'player' : 'bot';
       room.duelState.screen = 'gameover';
       room.status = 'gameover';
+      room.lastActivityAt = now;
+      room.lastGraceSecondsNotice = null;
       room.disconnectNotice = `${leaving?.name ?? 'Lawan'} meninggalkan duel`;
       room.duelState.events = [
         {
@@ -625,14 +837,14 @@ export class MultiplayerRoomManager {
       room.seq += 1;
       this.broadcastToRoom(room, {
         type: 'duel:state',
-        duel: serializeDuelSnapshot(room.duelState, room.seq, room.duelState.events),
+        duel: this.buildSnapshot(room, room.duelState.events, now),
       });
       this.broadcastRoomState(room);
       this.broadcastRoomsList();
       return;
     }
 
-    // Promote Slot 2 -> Slot 1 if Host left while waiting
+    // Promote Slot 2 -> Slot 1 if Host left while waiting / gameover
     if (slotNum === 1 && room.slots[2]) {
       const promoted = room.slots[2];
       promoted.slot = 1;
@@ -645,6 +857,7 @@ export class MultiplayerRoomManager {
         room.status = 'waiting';
         room.duelState = null;
       }
+      room.lastActivityAt = now;
       promoted.transport?.send({
         type: 'room:joined',
         code: room.code,
@@ -660,6 +873,7 @@ export class MultiplayerRoomManager {
         room.slots[1].ready = false;
         room.slots[1].rematchRequested = false;
       }
+      room.lastActivityAt = now;
       room.disconnectNotice = `${leaving?.name ?? 'Lawan'} keluar dari room`;
       this.broadcastRoomState(room);
     }
@@ -782,18 +996,22 @@ export class MultiplayerRoomManager {
     const { room, slot } = resolved;
     if (room.status !== 'playing' && room.status !== 'countdown') return;
 
-    if (Number.isFinite(msg.seq) && msg.seq < slot.input.lastSeq) {
+    // Strict monotonic positive integer sequence validation: drop duplicates (<=) and out-of-order packets
+    if (!Number.isInteger(msg.seq) || msg.seq <= slot.input.lastSeq) {
+      slot.input.rejectedSeqCount += 1;
       return;
     }
-    if (Number.isFinite(msg.seq)) {
-      slot.input.lastSeq = msg.seq;
-    }
+
+    slot.input.lastSeq = msg.seq;
     const clampedMove = Number.isFinite(msg.moveDir)
       ? Math.max(-1, Math.min(1, msg.moveDir))
       : 0;
     slot.input.moveDir = Math.abs(clampedMove) < 0.05 ? 0 : clampedMove;
     slot.input.guardHeld = Boolean(msg.guardHeld);
+    if (msg.attackDir) slot.input.attackDir = msg.attackDir;
     if (msg.attackEdge) slot.input.pendingAttack = true;
+    if (msg.heavyEdge) slot.input.pendingHeavy = true;
+    if (msg.feintEdge) slot.input.pendingFeint = true;
     if (msg.dashEdge) slot.input.pendingDash = true;
     room.lastActivityAt = now;
   }
@@ -812,6 +1030,7 @@ export class MultiplayerRoomManager {
 
     room.status = 'countdown';
     room.lastActivityAt = now;
+    room.lastGraceSecondsNotice = null;
     room.disconnectNotice = null;
     room.seq = 1;
     room.tickCount = 0;
@@ -835,7 +1054,7 @@ export class MultiplayerRoomManager {
     this.broadcastRoomState(room);
     this.broadcastToRoom(room, {
       type: 'duel:start',
-      duel: serializeDuelSnapshot(duel, room.seq, duel.events),
+      duel: this.buildSnapshot(room, duel.events, now),
     });
     this.broadcastRoomsList();
   }
@@ -850,7 +1069,7 @@ export class MultiplayerRoomManager {
     const room = this.rooms.get(binding.code);
     if (!room) return null;
     const slot = room.slots[binding.slot];
-    if (!slot) return null;
+    if (!slot || slot.transport !== transport) return null;
     return { room, slot };
   }
 
@@ -882,6 +1101,10 @@ export class MultiplayerRoomManager {
   private broadcastRoomsList(): void {
     const rooms = this.listPublicRooms();
     for (const watcher of this.lobbyWatchers) {
+      const resolved = this.getSlotForTransport(watcher);
+      if (resolved && (resolved.room.status === 'countdown' || resolved.room.status === 'playing')) {
+        continue;
+      }
       watcher.send({ type: 'rooms:list', rooms });
     }
   }

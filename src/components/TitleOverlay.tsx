@@ -14,6 +14,12 @@ import {
   type RoomSnapshot,
 } from '../game/multiplayerProtocol';
 import { getWeaponsForLocation, getWeaponSpec, type WeaponId } from '../game/weapons';
+import { GRAPHICS_QUALITY_LIST, type GraphicsQualityId } from '../game/renderConfig';
+import {
+  computeLevelFromXp,
+  getRankTierForRating,
+  type PlayerProfile,
+} from '../game/progression';
 import { CharacterIcon } from './CharacterIcon';
 import { LocationIcon } from './LocationIcon';
 import { MultiplayerLobbyPanel } from './MultiplayerLobbyPanel';
@@ -32,6 +38,10 @@ interface TitleOverlayProps {
   onSelectWeapon: (weapon: WeaponId) => void;
   visionEnabled: boolean;
   onToggleVision: () => void;
+  graphicsQuality: GraphicsQualityId;
+  onSelectGraphicsQuality: (quality: GraphicsQualityId) => void;
+  playerProfile: PlayerProfile;
+  onOpenProgression: () => void;
   onStart: () => void;
   onOpenAudit: () => void;
   wsStatus: WsConnectionStatus;
@@ -64,6 +74,10 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onSelectWeapon,
   visionEnabled,
   onToggleVision,
+  graphicsQuality,
+  onSelectGraphicsQuality,
+  playerProfile,
+  onOpenProgression,
   onStart,
   onOpenAudit,
   wsStatus,
@@ -93,30 +107,49 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   const effectiveRange = (activeWeapon.strikeRange + activeChar.rangeBonus).toFixed(2);
   const speedPct = Math.round(activeChar.moveSpeedMult * 100);
   const isMajapahit = activeLoc.era === 'majapahit';
+  const lvlInfo = computeLevelFromXp(playerProfile.totalXp);
+  const rankSpec = getRankTierForRating(playerProfile.rating);
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-4 md:p-7 bg-gradient-to-r from-[#140d07]/92 via-[#140d07]/54 to-transparent">
       {/* Asymmetric Left-Third Composition over Active 3D World */}
       <div className="my-auto max-w-md pointer-events-auto overflow-y-auto max-h-[88vh] pr-1">
-        <div className="mb-2.5 flex items-center gap-3">
-          <svg viewBox="0 0 48 48" className="w-10 h-10 shrink-0" aria-hidden="true">
-            <polygon
-              points="24,2 44,14 44,34 24,46 4,34 4,14"
-              fill="#24160b"
-              stroke="#f59e0b"
-              strokeWidth="2.2"
-            />
-            <path d="M24 9 L28 28 L24 37 L20 28 Z" fill="#fbbf24" />
-            <path d="M15 27 L33 27" stroke="#e11d48" strokeWidth="2.6" strokeLinecap="round" />
-          </svg>
-          <div>
-            <h1 className="font-display text-3xl md:text-4xl font-bold tracking-tight text-amber-50 leading-none">
-              AETHER BLADE
-            </h1>
-            <p className="text-[11px] font-mono-num tracking-widest text-amber-400 mt-1">
-              {activeLoc.eraLabel}
-            </p>
+        <div className="mb-2.5 flex items-center justify-between gap-2 max-w-[396px]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <svg viewBox="0 0 48 48" className="w-9 h-9 shrink-0" aria-hidden="true">
+              <polygon
+                points="24,2 44,14 44,34 24,46 4,34 4,14"
+                fill="#24160b"
+                stroke="#f59e0b"
+                strokeWidth="2.2"
+              />
+              <path d="M24 9 L28 28 L24 37 L20 28 Z" fill="#fbbf24" />
+              <path d="M15 27 L33 27" stroke="#e11d48" strokeWidth="2.6" strokeLinecap="round" />
+            </svg>
+            <div>
+              <h1 className="font-display text-2xl font-bold tracking-tight text-amber-50 leading-none whitespace-nowrap">
+                AETHER BLADE
+              </h1>
+              <p className="text-[10px] font-mono-num tracking-wider text-amber-400 mt-1 whitespace-nowrap">
+                {activeLoc.eraLabel}
+              </p>
+            </div>
           </div>
+
+          <button
+            type="button"
+            data-testid="open-progression-btn"
+            onClick={onOpenProgression}
+            className="px-2 py-1.5 rounded-md bg-[#1a1109]/95 border border-amber-500/45 hover:border-amber-300 text-right cursor-pointer shrink-0 transition-colors whitespace-nowrap"
+            title="Buka Profil, Mastery Senjata & Klasemen"
+          >
+            <div className="text-[10px] font-mono-num font-bold text-amber-300 leading-none">
+              Lv.{lvlInfo.level} · {rankSpec.label}
+            </div>
+            <div className="text-[10px] font-mono-num text-cyan-300 mt-0.5 leading-none">
+              {playerProfile.rating} ELO
+            </div>
+          </button>
         </div>
 
         {/* Mode Switcher: Solo vs Online 1v1 PvP */}
@@ -421,6 +454,34 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             </button>
           </div>
         )}
+
+        {/* Compact Graphics Quality Selector */}
+        <div className="mt-2 max-w-[396px] flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-[#140d07]/85 border border-amber-900/50">
+          <span className="text-[10px] font-mono-num uppercase tracking-wider text-amber-300/90 shrink-0">
+            Grafis 3D
+          </span>
+          <div className="grid grid-cols-3 gap-1" role="group" aria-label="Kualitas grafis">
+            {GRAPHICS_QUALITY_LIST.map((q) => {
+              const active = q.id === graphicsQuality;
+              return (
+                <button
+                  key={q.id}
+                  type="button"
+                  data-quality={q.id}
+                  aria-pressed={active}
+                  onClick={() => onSelectGraphicsQuality(q.id)}
+                  className={`px-2 py-0.5 rounded text-[10px] font-mono-num font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-amber-500 text-stone-950'
+                      : 'bg-[#1f140b] text-amber-200/80 hover:text-amber-50'
+                  }`}
+                >
+                  {q.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       {/* High-Contrast Control Hint */}

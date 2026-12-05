@@ -11,6 +11,19 @@ export type WeaponId =
   | 'tombak';
 
 export type WeaponStyle = 'slash' | 'thrust';
+export type AttackDirection = 'high' | 'mid' | 'low';
+export type AttackKind = 'light' | 'heavy';
+
+export interface WeaponMovesetSpec {
+  heavyDamageMult: number;
+  heavyWindupMult: number;
+  heavyRecoveryMult: number;
+  heavyStaminaCost: number;
+  highReachBonus: number;
+  lowReachBonus: number;
+  comboFinisherMult: number;
+  guardBreakDrain: number;
+}
 
 export interface WeaponSpec {
   id: WeaponId;
@@ -28,6 +41,7 @@ export interface WeaponSpec {
   staminaCost: number;
   slashColorHex: number;
   accentHex: string;
+  moveset: WeaponMovesetSpec;
 }
 
 export const GLADIATOR_WEAPONS: Record<WeaponId, WeaponSpec> = {
@@ -47,6 +61,16 @@ export const GLADIATOR_WEAPONS: Record<WeaponId, WeaponSpec> = {
     staminaCost: 14,
     slashColorHex: 0xfef3c7,
     accentHex: '#f59e0b',
+    moveset: {
+      heavyDamageMult: 1.56,
+      heavyWindupMult: 1.55,
+      heavyRecoveryMult: 1.3,
+      heavyStaminaCost: 26,
+      highReachBonus: 0.08,
+      lowReachBonus: 0.05,
+      comboFinisherMult: 1.22,
+      guardBreakDrain: 28,
+    },
   },
   sica: {
     id: 'sica',
@@ -64,6 +88,16 @@ export const GLADIATOR_WEAPONS: Record<WeaponId, WeaponSpec> = {
     staminaCost: 10,
     slashColorHex: 0xfde68a,
     accentHex: '#fb7185',
+    moveset: {
+      heavyDamageMult: 1.5,
+      heavyWindupMult: 1.45,
+      heavyRecoveryMult: 1.24,
+      heavyStaminaCost: 21,
+      highReachBonus: 0.05,
+      lowReachBonus: 0.16,
+      comboFinisherMult: 1.25,
+      guardBreakDrain: 24,
+    },
   },
   trident: {
     id: 'trident',
@@ -81,6 +115,16 @@ export const GLADIATOR_WEAPONS: Record<WeaponId, WeaponSpec> = {
     staminaCost: 18,
     slashColorHex: 0xbae6fd,
     accentHex: '#38bdf8',
+    moveset: {
+      heavyDamageMult: 1.6,
+      heavyWindupMult: 1.58,
+      heavyRecoveryMult: 1.34,
+      heavyStaminaCost: 30,
+      highReachBonus: 0.12,
+      lowReachBonus: 0.2,
+      comboFinisherMult: 1.2,
+      guardBreakDrain: 30,
+    },
   },
   hasta: {
     id: 'hasta',
@@ -98,6 +142,16 @@ export const GLADIATOR_WEAPONS: Record<WeaponId, WeaponSpec> = {
     staminaCost: 20,
     slashColorHex: 0xfdba74,
     accentHex: '#f97316',
+    moveset: {
+      heavyDamageMult: 1.65,
+      heavyWindupMult: 1.62,
+      heavyRecoveryMult: 1.38,
+      heavyStaminaCost: 34,
+      highReachBonus: 0.14,
+      lowReachBonus: 0.1,
+      comboFinisherMult: 1.24,
+      guardBreakDrain: 36,
+    },
   },
   // Traditional 14th-15th Century Javanese Weapons (Majapahit Era)
   keris: {
@@ -116,6 +170,16 @@ export const GLADIATOR_WEAPONS: Record<WeaponId, WeaponSpec> = {
     staminaCost: 12,
     slashColorHex: 0xe7e5e4,
     accentHex: '#d97706',
+    moveset: {
+      heavyDamageMult: 1.58,
+      heavyWindupMult: 1.48,
+      heavyRecoveryMult: 1.26,
+      heavyStaminaCost: 22,
+      highReachBonus: 0.06,
+      lowReachBonus: 0.12,
+      comboFinisherMult: 1.26,
+      guardBreakDrain: 25,
+    },
   },
   golok: {
     id: 'golok',
@@ -133,6 +197,16 @@ export const GLADIATOR_WEAPONS: Record<WeaponId, WeaponSpec> = {
     staminaCost: 18,
     slashColorHex: 0xfed7aa,
     accentHex: '#ea580c',
+    moveset: {
+      heavyDamageMult: 1.68,
+      heavyWindupMult: 1.6,
+      heavyRecoveryMult: 1.36,
+      heavyStaminaCost: 32,
+      highReachBonus: 0.12,
+      lowReachBonus: 0.06,
+      comboFinisherMult: 1.25,
+      guardBreakDrain: 38,
+    },
   },
   pedang: {
     id: 'pedang',
@@ -150,6 +224,16 @@ export const GLADIATOR_WEAPONS: Record<WeaponId, WeaponSpec> = {
     staminaCost: 16,
     slashColorHex: 0xfef3c7,
     accentHex: '#ca8a04',
+    moveset: {
+      heavyDamageMult: 1.56,
+      heavyWindupMult: 1.52,
+      heavyRecoveryMult: 1.3,
+      heavyStaminaCost: 28,
+      highReachBonus: 0.1,
+      lowReachBonus: 0.08,
+      comboFinisherMult: 1.22,
+      guardBreakDrain: 30,
+    },
   },
   tombak: {
     id: 'tombak',
@@ -167,6 +251,16 @@ export const GLADIATOR_WEAPONS: Record<WeaponId, WeaponSpec> = {
     staminaCost: 22,
     slashColorHex: 0xd6d3d1,
     accentHex: '#65a30d',
+    moveset: {
+      heavyDamageMult: 1.64,
+      heavyWindupMult: 1.64,
+      heavyRecoveryMult: 1.4,
+      heavyStaminaCost: 35,
+      highReachBonus: 0.15,
+      lowReachBonus: 0.18,
+      comboFinisherMult: 1.24,
+      guardBreakDrain: 36,
+    },
   },
 };
 

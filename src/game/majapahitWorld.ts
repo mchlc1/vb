@@ -5,6 +5,7 @@ export interface MajapahitWorldsHandle {
   kotarajaGroup: THREE.Group;
   desaGroup: THREE.Group;
   update: (elapsed: number, activeLocation: 'majapahit_kotaraja' | 'majapahit_desa') => void;
+  setShadowsEnabled: (enabled: boolean) => void;
   dispose: () => void;
 }
 
@@ -19,6 +20,9 @@ export function buildMajapahitWorlds(
 ): MajapahitWorldsHandle {
   const trackedGeos: THREE.BufferGeometry[] = [];
   const trackedMats: THREE.Material[] = [];
+  const trackedInstanced: THREE.InstancedMesh[] = [];
+  const shadowCasters: THREE.Object3D[] = [];
+  const shadowReceivers: THREE.Object3D[] = [];
 
   const trackG = <T extends THREE.BufferGeometry>(g: T): T => {
     trackedGeos.push(g);
@@ -27,6 +31,20 @@ export function buildMajapahitWorlds(
   const trackM = <T extends THREE.Material>(m: T): T => {
     trackedMats.push(m);
     return m;
+  };
+  const trackI = <T extends THREE.InstancedMesh>(inst: T): T => {
+    trackedInstanced.push(inst);
+    return inst;
+  };
+  const markCastReceive = (obj: THREE.Object3D, cast: boolean, receive: boolean) => {
+    if (cast) {
+      obj.castShadow = enableShadows;
+      shadowCasters.push(obj);
+    }
+    if (receive) {
+      obj.receiveShadow = enableShadows;
+      shadowReceivers.push(obj);
+    }
   };
 
   // Shared 14th-15th Century Majapahit Palette Materials (varied roughness >= 0.25 delta)
@@ -306,14 +324,11 @@ export function buildMajapahitWorlds(
     sh.position.y = 0.025;
     g.add(sh);
 
-    if (enableShadows) {
-      g.traverse((obj) => {
-        if (obj instanceof THREE.Mesh && obj.material !== shadowMat) {
-          obj.castShadow = true;
-          obj.receiveShadow = true;
-        }
-      });
-    }
+    g.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.material !== shadowMat) {
+        markCastReceive(obj, true, true);
+      }
+    });
     return g;
   };
 
@@ -394,14 +409,11 @@ export function buildMajapahitWorlds(
     sh.position.y = 0.022;
     g.add(sh);
 
-    if (enableShadows) {
-      g.traverse((obj) => {
-        if (obj instanceof THREE.Mesh && obj.material !== shadowMat) {
-          obj.castShadow = true;
-          obj.receiveShadow = true;
-        }
-      });
-    }
+    g.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.material !== shadowMat) {
+        markCastReceive(obj, true, true);
+      }
+    });
     return g;
   };
 
@@ -447,14 +459,11 @@ export function buildMajapahitWorlds(
     sh.position.y = 0.022;
     g.add(sh);
 
-    if (enableShadows) {
-      g.traverse((obj) => {
-        if (obj instanceof THREE.Mesh && obj.material !== shadowMat) {
-          obj.castShadow = true;
-          obj.receiveShadow = true;
-        }
-      });
-    }
+    g.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.material !== shadowMat) {
+        markCastReceive(obj, true, true);
+      }
+    });
     return g;
   };
 
@@ -480,8 +489,8 @@ export function buildMajapahitWorlds(
 
     const npcContactGeo = trackG(new THREE.CircleGeometry(0.62, 14));
     const npcCastGeo = trackG(new THREE.PlaneGeometry(2.1, 0.88));
-    const npcContactInst = new THREE.InstancedMesh(npcContactGeo, shadowMat, specs.length);
-    const npcCastInst = new THREE.InstancedMesh(npcCastGeo, castOvalMat, specs.length);
+    const npcContactInst = trackI(new THREE.InstancedMesh(npcContactGeo, shadowMat, specs.length));
+    const npcCastInst = trackI(new THREE.InstancedMesh(npcCastGeo, castOvalMat, specs.length));
 
     specs.forEach((npc, idx) => {
       const p = new THREE.Group();
@@ -539,14 +548,11 @@ export function buildMajapahitWorlds(
         p.add(dome);
       }
 
-      if (enableShadows) {
-        p.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            obj.castShadow = true;
-            obj.receiveShadow = true;
-          }
-        });
-      }
+      p.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          markCastReceive(obj, true, true);
+        }
+      });
       targetGroup.add(p);
 
       // Grounded contact + sun-cast shadow
@@ -583,8 +589,8 @@ export function buildMajapahitWorlds(
   ) => {
     const trunkGeo = trackG(new THREE.CylinderGeometry(0.16, 0.28, 3.7, 7));
     const canopyGeo = trackG(new THREE.DodecahedronGeometry(1.48, 1));
-    const trunkInst = new THREE.InstancedMesh(trunkGeo, teakWoodMat, treePositions.length);
-    const canopyInst = new THREE.InstancedMesh(canopyGeo, lushGreenMat, treePositions.length * 2);
+    const trunkInst = trackI(new THREE.InstancedMesh(trunkGeo, teakWoodMat, treePositions.length));
+    const canopyInst = trackI(new THREE.InstancedMesh(canopyGeo, lushGreenMat, treePositions.length * 2));
     canopyInst.frustumCulled = false;
 
     const forestPalette = [0x26401b, 0x2f4d21, 0x395826, 0x213718, 0x43602a];
@@ -628,10 +634,8 @@ export function buildMajapahitWorlds(
       });
     });
 
-    trunkInst.castShadow = enableShadows;
-    trunkInst.receiveShadow = enableShadows;
-    canopyInst.castShadow = enableShadows;
-    canopyInst.receiveShadow = enableShadows;
+    markCastReceive(trunkInst, true, true);
+    markCastReceive(canopyInst, true, true);
     trunkInst.computeBoundingSphere();
     canopyInst.computeBoundingSphere();
     if (canopyInst.instanceColor) canopyInst.instanceColor.needsUpdate = true;
@@ -655,7 +659,7 @@ export function buildMajapahitWorlds(
   );
   kotarajaOuterEarth.rotation.x = -Math.PI / 2;
   kotarajaOuterEarth.position.y = -0.18;
-  kotarajaOuterEarth.receiveShadow = enableShadows;
+  markCastReceive(kotarajaOuterEarth, false, true);
   kotarajaGroup.add(kotarajaOuterEarth);
 
   // Central Packed Earth & Flagstone Royal Courtyard
@@ -674,7 +678,7 @@ export function buildMajapahitWorlds(
     kotarajaCourtMat
   );
   kotarajaFloor.position.y = -0.12;
-  kotarajaFloor.receiveShadow = enableShadows;
+  markCastReceive(kotarajaFloor, false, true);
   kotarajaGroup.add(kotarajaFloor);
 
   // Red-Brick Perimeter Wall Segments with Stepped Pilasters & Antefix Caps
@@ -698,13 +702,12 @@ export function buildMajapahitWorlds(
 
     const wall = new THREE.Mesh(brickWallSegGeo, redBrickMat);
     wall.position.y = 1.28;
-    wall.castShadow = enableShadows;
-    wall.receiveShadow = enableShadows;
+    markCastReceive(wall, true, true);
     wg.add(wall);
 
     const cap = new THREE.Mesh(wallCapGeo, andesiteStoneMat);
     cap.position.y = 2.68;
-    cap.castShadow = enableShadows;
+    markCastReceive(cap, true, false);
     wg.add(cap);
 
     const wSh = new THREE.Mesh(wallShadowGeo, shadowMat);
@@ -813,7 +816,7 @@ export function buildMajapahitWorlds(
   );
   desaOuterEarth.rotation.x = -Math.PI / 2;
   desaOuterEarth.position.y = -0.18;
-  desaOuterEarth.receiveShadow = enableShadows;
+  markCastReceive(desaOuterEarth, false, true);
   desaGroup.add(desaOuterEarth);
 
   // Muddy Earthen Trade Road (Jalan Berlumpur) Duel Strip
@@ -832,7 +835,7 @@ export function buildMajapahitWorlds(
     mudRoadMat
   );
   mudRoad.position.y = -0.12;
-  mudRoad.receiveShadow = enableShadows;
+  markCastReceive(mudRoad, false, true);
   desaGroup.add(mudRoad);
 
   // Tiered Rice Paddies (Sawah) flanking West & East backgrounds with Earthen Bunds (Galengan)
@@ -850,7 +853,7 @@ export function buildMajapahitWorlds(
       earthMudMat
     );
     bund.position.set(pad.x, pad.y - 0.1, pad.z);
-    bund.receiveShadow = enableShadows;
+    markCastReceive(bund, false, true);
     desaGroup.add(bund);
 
     const water = new THREE.Mesh(
@@ -870,7 +873,7 @@ export function buildMajapahitWorlds(
 
   // Instanced Rice Stalk Tufts across Sawah Terraces (grounded Javanese paddy greens)
   const riceStalkGeo = trackG(new THREE.ConeGeometry(0.085, 0.52, 4));
-  const riceInst = new THREE.InstancedMesh(riceStalkGeo, lushGreenMat, ricePositions.length);
+  const riceInst = trackI(new THREE.InstancedMesh(riceStalkGeo, lushGreenMat, ricePositions.length));
   riceInst.frustumCulled = false;
   const riceColors = [0x476821, 0x557727, 0x3b591b, 0x61822e];
   ricePositions.forEach((rp, idx) => {
@@ -919,8 +922,7 @@ export function buildMajapahitWorlds(
   );
   crateStack.position.set(-2.9, 0.26, -6.2);
   crateStack.rotation.y = 0.3;
-  crateStack.castShadow = enableShadows;
-  crateStack.receiveShadow = enableShadows;
+  markCastReceive(crateStack, true, true);
   desaGroup.add(crateStack);
 
   const roadsideJar = new THREE.Mesh(
@@ -928,7 +930,7 @@ export function buildMajapahitWorlds(
     redBrickMat
   );
   roadsideJar.position.set(2.9, 0.22, -6.1);
-  roadsideJar.castShadow = enableShadows;
+  markCastReceive(roadsideJar, true, false);
   desaGroup.add(roadsideJar);
 
   // Farmers, Market Traders, Blacksmith & Patrolling Guards in Desa
@@ -989,7 +991,16 @@ export function buildMajapahitWorlds(
     kotarajaGroup,
     desaGroup,
     update,
+    setShadowsEnabled: (enabled: boolean) => {
+      for (let i = 0; i < shadowCasters.length; i++) {
+        shadowCasters[i].castShadow = enabled;
+      }
+      for (let i = 0; i < shadowReceivers.length; i++) {
+        shadowReceivers[i].receiveShadow = enabled;
+      }
+    },
     dispose: () => {
+      trackedInstanced.forEach((inst) => inst.dispose());
       trackedGeos.forEach((g) => g.dispose());
       trackedMats.forEach((m) => m.dispose());
     },

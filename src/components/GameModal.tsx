@@ -10,6 +10,8 @@ import {
 import { getLocationSpec, LOCATION_LIST, type LocationId } from '../game/locations';
 import { type PlayerSlotNumber, type RoomSnapshot } from '../game/multiplayerProtocol';
 import { getWeaponsForLocation, type WeaponId } from '../game/weapons';
+import { GRAPHICS_QUALITY_LIST, type GraphicsQualityId } from '../game/renderConfig';
+import { type MatchRewardSummary } from '../game/progression';
 import { CharacterIcon } from './CharacterIcon';
 import { LocationIcon } from './LocationIcon';
 import { WeaponIcon } from './WeaponIcon';
@@ -21,6 +23,8 @@ interface GameModalProps {
   botHpRemaining: number;
   playerHpRemaining?: number;
   stats: MatchStats;
+  lastMatchReward?: MatchRewardSummary | null;
+  onOpenProgression?: () => void;
   selectedLocation: LocationId;
   onSelectLocation: (location: LocationId) => void;
   selectedDifficulty: DifficultyId;
@@ -29,6 +33,8 @@ interface GameModalProps {
   onSelectCharacter: (character: CharacterId) => void;
   selectedWeapon: WeaponId;
   onSelectWeapon: (weapon: WeaponId) => void;
+  graphicsQuality?: GraphicsQualityId;
+  onSelectGraphicsQuality?: (quality: GraphicsQualityId) => void;
   onResume: () => void;
   onRestart: () => void;
   onReturnTitle: () => void;
@@ -45,6 +51,8 @@ export const GameModal: React.FC<GameModalProps> = ({
   botHpRemaining,
   playerHpRemaining = 0,
   stats,
+  lastMatchReward = null,
+  onOpenProgression,
   selectedLocation,
   onSelectLocation,
   selectedDifficulty,
@@ -53,6 +61,8 @@ export const GameModal: React.FC<GameModalProps> = ({
   onSelectCharacter,
   selectedWeapon,
   onSelectWeapon,
+  graphicsQuality = 'high',
+  onSelectGraphicsQuality,
   onResume,
   onRestart,
   onReturnTitle,
@@ -153,6 +163,43 @@ export const GameModal: React.FC<GameModalProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Post-Match Progression Reward Strip */}
+        {!isPause && lastMatchReward && (
+          <div
+            data-testid="match-reward-banner"
+            className="mb-4 px-3 py-2 rounded-md bg-[#0a1628] border border-amber-500/45 flex items-center justify-between gap-2 text-xs font-mono-num"
+          >
+            <div className="flex items-center gap-2">
+              <span className="text-amber-300 font-bold">+{lastMatchReward.xpEarned} XP</span>
+              <span
+                className={
+                  lastMatchReward.ratingDelta >= 0 ? 'text-emerald-300 font-bold' : 'text-rose-300 font-bold'
+                }
+              >
+                {lastMatchReward.ratingDelta >= 0
+                  ? `+${lastMatchReward.ratingDelta}`
+                  : lastMatchReward.ratingDelta}{' '}
+                ELO ({lastMatchReward.newRating})
+              </span>
+              {lastMatchReward.leveledUp && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-500 text-stone-950 font-bold text-[10px]">
+                  NAIK LV.{lastMatchReward.levelAfter}!
+                </span>
+              )}
+            </div>
+            {onOpenProgression && (
+              <button
+                type="button"
+                data-testid="gameover-progression-btn"
+                onClick={onOpenProgression}
+                className="text-cyan-300 hover:text-cyan-200 underline cursor-pointer shrink-0"
+              >
+                Klasemen
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Solo-Only Location, Character, Weapon & Difficulty Switcher */}
         {!isPvp && (
@@ -264,6 +311,34 @@ export const GameModal: React.FC<GameModalProps> = ({
                   );
                 })}
               </div>
+            </div>
+          </div>
+        )}
+
+        {onSelectGraphicsQuality && (
+          <div className="mb-4 text-left">
+            <div className="text-[11px] font-mono-num text-amber-300/90 mb-1">
+              Kualitas Grafis 3D
+            </div>
+            <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Kualitas grafis">
+              {GRAPHICS_QUALITY_LIST.map((q) => {
+                const active = q.id === graphicsQuality;
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onSelectGraphicsQuality(q.id)}
+                    className={`py-1.5 px-2 rounded border text-[10px] font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#2a190a] border-amber-400 text-amber-100'
+                        : 'bg-[#060a14] border-slate-800 text-slate-300 hover:border-amber-500/70'
+                    }`}
+                  >
+                    {q.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}

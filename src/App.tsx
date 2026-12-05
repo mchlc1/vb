@@ -7,12 +7,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AuditModal } from './components/AuditModal';
 import { CombatHud, type CalloutItem, type HudSnapshot } from './components/CombatHud';
 import { GameModal } from './components/GameModal';
+import { ProgressionModal } from './components/ProgressionModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { mountArenaScene, type ArenaSceneHandle } from './game/arenaScene';
 import {
-  ARENA_HALF_WIDTH,
-  MIN_FIGHTER_SEPARATION,
-  clampDeltaTime,
   createInitialDuelState,
   setDuelDifficulty,
   setPlayerCharacter,
@@ -38,15 +36,40 @@ import {
   type TransportMode,
   type WsConnectionStatus,
 } from './game/multiplayerClient';
+import { ClientNetcodeController } from './game/multiplayerNetcode';
 import {
   type PlayerSlotNumber,
   type PublicRoomSummary,
   type RoomSnapshot,
   type SerializedDuelSnapshot,
 } from './game/multiplayerProtocol';
-import { getWeaponByHotkey, getWeaponsForLocation, type WeaponId } from './game/weapons';
+import {
+  getWeaponByHotkey,
+  getWeaponsForLocation,
+  type AttackDirection,
+  type WeaponId,
+} from './game/weapons';
 import { SoundFX } from './game/soundFx';
-import { VisionController, type VisionStateSnapshot } from './game/visionInput';
+import {
+  createDefaultVisionSnapshot,
+  VisionController,
+  type VisionStateSnapshot,
+} from './game/visionInput';
+import {
+  getNextGraphicsQualityId,
+  loadSavedGraphicsQuality,
+  saveGraphicsQuality,
+  type GraphicsQualityId,
+  type RenderMetricsSnapshot,
+} from './game/renderConfig';
+import {
+  loadPlayerProfile,
+  recordMatchOutcome,
+  savePlayerProfile,
+  type MatchRewardSummary,
+  type PlayerProfile,
+} from './game/progression';
+import { syncProfileToServer } from './game/progressionClient';
 
 function getInitialParams(): { screen: GameScreenState; roomCode: string | null } {
   if (typeof window !== 'undefined') {
@@ -91,34 +114,6 @@ function buildHudSnapshot(state: DuelState): HudSnapshot {
   };
 }
 
-function reconcileFighter(
-  target: DuelState['player'],
-  incoming: DuelState['player']
-): void {
-  const dx = incoming.x - target.x;
-  target.x = Math.abs(dx) > 0.5 ? incoming.x : target.x + dx * 0.55;
-  target.vx = incoming.vx;
-  target.hp = incoming.hp;
-  target.maxHp = incoming.maxHp;
-  target.ghostHp = incoming.ghostHp;
-  target.stamina = incoming.stamina;
-  target.maxStamina = incoming.maxStamina;
-  target.character = incoming.character;
-  target.weapon = incoming.weapon;
-  target.isHuman = incoming.isHuman;
-  target.phase = incoming.phase;
-  target.phaseTimer = incoming.phaseTimer;
-  target.phaseDuration = incoming.phaseDuration;
-  target.hasRegisteredHit = incoming.hasRegisteredHit;
-  target.isGuarding = incoming.isGuarding;
-  target.guardTimer = incoming.guardTimer;
-  target.comboStep = incoming.comboStep;
-  target.hitFlashTimer = Math.max(target.hitFlashTimer, incoming.hitFlashTimer);
-  target.invulnTimer = incoming.invulnTimer;
-  target.walkDistance = incoming.walkDistance;
-  target.dashCooldown = incoming.dashCooldown;
-}
-
 export default function App() {
   const initialParams = getInitialParams();
   const initialScreen = initialParams.screen;
@@ -135,10 +130,13 @@ export default function App() {
   const sfxRef = useRef<SoundFX>(new SoundFX());
   const visionRef = useRef<VisionController>(new VisionController());
   const mpClientRef = useRef<MultiplayerClient | null>(null);
+  const netcodeRef = useRef<ClientNetcodeController>(new ClientNetcodeController());
 
   const keysHeldRef = useRef<Set<string>>(new Set());
   const rightMouseHeldRef = useRef(false);
   const attackEdgeRef = useRef(false);
+  const heavyAttackEdgeRef = useRef(false);
+  const feintEdgeRef = useRef(false);
   const dashEdgeRef = useRef(false);
   const calloutIdRef = useRef(1);
   const lastHudSyncRef = useRef(0);
@@ -153,6 +151,7 @@ export default function App() {
   const [selectedCharacter, setSelectedCharacter] = useState<CharacterId>('murmillo');
   const [selectedWeapon, setSelectedWeapon] = useState<WeaponId>('gladius');
   const [showAudit, setShowAudit] = useState(false);
+  const [showProgression, setShowProgression] = useState(false);
   const [visionEnabled, setVisionEnabled] = useState(false);
   const [muted, setMuted] = useState(false);
   const [hud, setHud] = useState<HudSnapshot>(() => buildHudSnapshot(duelRef.current));
@@ -168,31 +167,40 @@ export default function App() {
     stats: { ...duelRef.current.stats },
   });
   const [callouts, setCallouts] = useState<CalloutItem[]>([]);
-  const [visionStatus, setVisionStatus] = useState<VisionStateSnapshot>({
-    active: false,
-    modelsReady: false,
-    statusText: 'Camera standby',
-    moveLabel: 'Diam',
-    statusTone: 'neutral',
-    tiltMoveDir: 0,
-    isFist: false,
-    isOpenPalm: false,
-    isShieldRaised: false,
-    armTarget: {
-      hasArm: false,
-      shoulderPitch: -0.45,
-      shoulderRoll: -0.22,
-      elbowBend: -0.95,
-      wristTwist: 0,
-      armSpeed: 0,
-    },
+  const [visionStatus, setVisionStatus] = useState<VisionStateSnapshot>(() =>
+    createDefaultVisionSnapshot()
+  );
+  const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQualityId>(() =>
+    loadSavedGraphicsQuality('high')
+  );
+  const [renderMetrics, setRenderMetrics] = useState<RenderMetricsSnapshot>({
+    fps: 0,
+    low1Fps: 0,
+    frameTimeMs: 0,
+    sampleCount: 0,
+    drawCalls: 0,
+    triangles: 0,
+    quality: loadSavedGraphicsQuality('high'),
   });
+
+  // Progression & Leaderboard State
+  const [playerProfile, setPlayerProfile] = useState<PlayerProfile>(() =>
+    loadPlayerProfile('Petarung')
+  );
+  const [lastMatchReward, setLastMatchReward] = useState<MatchRewardSummary | null>(null);
+  const matchRecordedRef = useRef(false);
+  const playerProfileRef = useRef(playerProfile);
+  playerProfileRef.current = playerProfile;
 
   // Multiplayer UI State
   const [wsStatus, setWsStatus] = useState<WsConnectionStatus>('disconnected');
   const [mpTransportMode, setMpTransportMode] = useState<TransportMode>('ws');
   const [mpBusy, setMpBusy] = useState(false);
   const [mpPlayerName, setMpPlayerName] = useState<string>(() => {
+    const loaded = loadPlayerProfile();
+    if (loaded.displayName && loaded.displayName !== 'Petarung') {
+      return loaded.displayName;
+    }
     const suffix = Math.floor(10 + Math.random() * 89);
     return `Petarung-${suffix}`;
   });
@@ -235,12 +243,57 @@ export default function App() {
     keysHeldRef.current.clear();
     rightMouseHeldRef.current = false;
     attackEdgeRef.current = false;
+    heavyAttackEdgeRef.current = false;
+    feintEdgeRef.current = false;
     dashEdgeRef.current = false;
   }, []);
 
   const syncBodyState = useCallback((nextScreen: GameScreenState) => {
     document.body.dataset.state = nextScreen;
   }, []);
+
+  const recordCompletedMatch = useCallback(
+    (
+      state: DuelState,
+      isSlot2: boolean,
+      opponentLabel: string
+    ) => {
+      if (matchRecordedRef.current) return;
+      matchRecordedRef.current = true;
+      const myFighter = isSlot2 ? state.bot : state.player;
+      const won = isSlot2 ? state.winner === 'bot' : state.winner === 'player';
+      const damageDealt = isSlot2 ? state.stats.damageTaken : state.stats.damageDealt;
+      const parries = isSlot2 ? state.stats.p2PerfectParries : state.stats.perfectParries;
+      const maxCombo = isSlot2 ? state.stats.p2MaxCombo : state.stats.maxCombo;
+
+      const baseProfile = {
+        ...playerProfileRef.current,
+        displayName:
+          playerProfileRef.current.displayName === 'Petarung' && mpPlayerNameRef.current
+            ? mpPlayerNameRef.current
+            : playerProfileRef.current.displayName,
+      };
+      const { nextProfile, reward } = recordMatchOutcome(baseProfile, {
+        mode: state.mode,
+        location: state.location,
+        difficulty: state.difficulty,
+        character: myFighter.character,
+        weapon: myFighter.weapon,
+        opponentName: opponentLabel,
+        won,
+        damageDealt,
+        parries,
+        maxCombo,
+        durationSec: state.stats.elapsedTime,
+      });
+      playerProfileRef.current = nextProfile;
+      savePlayerProfile(nextProfile);
+      setPlayerProfile(nextProfile);
+      setLastMatchReward(reward);
+      void syncProfileToServer(nextProfile);
+    },
+    []
+  );
 
   useEffect(() => {
     syncBodyState(screen);
@@ -288,6 +341,17 @@ export default function App() {
             sfxRef.current.clash(true);
             handle?.spawnSparkBurst(ev.x, ev.y, 0xfef08a, 28, 10.5);
             handle?.spawnShockwave(ev.x, ev.y, 0xfbbf24);
+            if (ev.label) pushCallout(ev.label, 'cyan');
+            break;
+          case 'GUARD_BREAK':
+            sfxRef.current.hit(true);
+            handle?.spawnSparkBurst(ev.x, ev.y, 0xf97316, 26, 9.8);
+            handle?.spawnShockwave(ev.x, ev.y, 0xf43f5e);
+            if (ev.label) pushCallout(ev.label, 'rose');
+            break;
+          case 'FEINT':
+            sfxRef.current.dash();
+            handle?.spawnSparkBurst(ev.x, ev.y, 0x38bdf8, 8, 3.4);
             if (ev.label) pushCallout(ev.label, 'cyan');
             break;
           case 'DASH':
@@ -346,7 +410,8 @@ export default function App() {
   const applyServerDuelSnapshot = useCallback(
     (snap: SerializedDuelSnapshot, isStart: boolean) => {
       const prev = duelRef.current;
-      const isSlot2 = mpSlotRef.current === 2;
+      const mySlot = mpSlotRef.current ?? 1;
+      const isSlot2 = mySlot === 2;
 
       if (isStart) {
         sfxRef.current.unlock();
@@ -354,6 +419,8 @@ export default function App() {
           document.activeElement.blur();
         }
         clearInputs();
+        matchRecordedRef.current = false;
+        setLastMatchReward(null);
         lastFootstepDistRef.current = 0;
         lastP2FootstepDistRef.current = 0;
 
@@ -369,18 +436,14 @@ export default function App() {
           'multiplayer',
           snap.bot.character
         );
-        reconcileFighter(next.player, snap.player);
-        reconcileFighter(next.bot, snap.bot);
-        next.player.x = snap.player.x;
-        next.bot.x = snap.bot.x;
-        next.stats = { ...snap.stats };
-        next.winner = snap.winner;
-        next.screen = snap.screen;
+        netcodeRef.current.reset(mySlot);
+        netcodeRef.current.ingestSnapshot(next, snap, true, mySlot, performance.now());
         duelRef.current = next;
 
         setSelectedLocation(snap.location);
         setCallouts([]);
         setShowAudit(false);
+        setShowProgression(false);
         setHud(buildHudSnapshot(next));
         setScreen('playing');
         syncBodyState('playing');
@@ -388,21 +451,23 @@ export default function App() {
         return;
       }
 
-      prev.mode = 'multiplayer';
-      prev.location = snap.location;
-      prev.countdownTimer = snap.countdownTimer;
-      prev.lastCountdownTick = Math.ceil(snap.countdownTimer);
-      prev.hitstopTimer = snap.hitstopTimer;
-      prev.cameraTrauma = Math.max(prev.cameraTrauma, snap.cameraTrauma);
-      prev.winner = snap.winner;
-      prev.screen = snap.screen;
-      prev.stats = { ...snap.stats };
-      reconcileFighter(prev.player, snap.player);
-      reconcileFighter(prev.bot, snap.bot);
+      const accepted = netcodeRef.current.ingestSnapshot(
+        prev,
+        snap,
+        false,
+        mySlot,
+        performance.now()
+      );
+      if (!accepted) {
+        return;
+      }
 
       processCombatEvents(snap.events, isSlot2);
 
       if (snap.screen === 'gameover' && screenRef.current !== 'gameover') {
+        const oppSlot: PlayerSlotNumber = mySlot === 1 ? 2 : 1;
+        const oppName = mpRoomRef.current?.players[oppSlot]?.name ?? 'Lawan Online';
+        recordCompletedMatch(prev, isSlot2, oppName);
         setEndStats({
           winner: snap.winner,
           botHpRemaining: snap.bot.hp,
@@ -415,7 +480,7 @@ export default function App() {
 
       setHud(buildHudSnapshot(prev));
     },
-    [clearInputs, processCombatEvents, syncBodyState]
+    [clearInputs, processCombatEvents, recordCompletedMatch, syncBodyState]
   );
 
   // Initialize WebSocket MultiplayerClient when in multiplayer mode
@@ -496,6 +561,7 @@ export default function App() {
       },
       onPingUpdate: (pingMs) => {
         setMpPingMs(pingMs);
+        netcodeRef.current.setPingMs(pingMs);
       },
     });
 
@@ -620,6 +686,8 @@ export default function App() {
       document.activeElement.blur();
     }
     clearInputs();
+    matchRecordedRef.current = false;
+    setLastMatchReward(null);
     lastFootstepDistRef.current = 0;
     const fresh = createInitialDuelState(
       'playing',
@@ -638,6 +706,7 @@ export default function App() {
     setHud(buildHudSnapshot(fresh));
     setCallouts([]);
     setShowAudit(false);
+    setShowProgression(false);
     setScreen('playing');
     syncBodyState('playing');
   }, [clearInputs, syncBodyState]);
@@ -705,6 +774,51 @@ export default function App() {
       const next = !prev;
       sfxRef.current.muted = next;
       return next;
+    });
+  }, []);
+
+  const handleRecalibrateVision = useCallback(() => {
+    visionRef.current.recalibrate();
+  }, []);
+
+  const handleChangeVisionSensitivity = useCallback((sensitivity: number) => {
+    visionRef.current.setSwingSensitivity(sensitivity);
+  }, []);
+
+  const handleSelectGraphicsQuality = useCallback((quality: GraphicsQualityId) => {
+    setGraphicsQuality(quality);
+    saveGraphicsQuality(quality);
+    arenaRef.current?.setQuality(quality);
+    if (arenaRef.current) {
+      setRenderMetrics(arenaRef.current.getRenderMetrics());
+    }
+  }, []);
+
+  const handleCycleGraphicsQuality = useCallback(() => {
+    setGraphicsQuality((prev) => {
+      const next = getNextGraphicsQualityId(prev);
+      saveGraphicsQuality(next);
+      arenaRef.current?.setQuality(next);
+      if (arenaRef.current) {
+        setRenderMetrics(arenaRef.current.getRenderMetrics());
+      }
+      return next;
+    });
+  }, []);
+
+  const handleChangeProfileName = useCallback((name: string) => {
+    const cleaned = name.slice(0, 20);
+    setMpPlayerName(cleaned);
+    mpPlayerNameRef.current = cleaned;
+    setPlayerProfile((prev) => {
+      const updated: PlayerProfile = {
+        ...prev,
+        displayName: cleaned.trim() || 'Petarung',
+        updatedAt: Date.now(),
+      };
+      playerProfileRef.current = updated;
+      savePlayerProfile(updated);
+      return updated;
     });
   }, []);
 
@@ -807,11 +921,24 @@ export default function App() {
           moveDir = cvSnap.tiltMoveDir;
         }
 
+        const attackDirection: AttackDirection =
+          !isPausedLocal && (keys.has('KeyW') || keys.has('ArrowUp'))
+            ? 'high'
+            : !isPausedLocal && (keys.has('KeyS') || keys.has('ArrowDown'))
+            ? 'low'
+            : 'mid';
+
         const attackJustPressed =
           !isPausedLocal &&
           (attackEdgeRef.current ||
             (visionEnabledRef.current && visionRef.current.consumeAttackEdge()));
         attackEdgeRef.current = false;
+
+        const heavyAttackJustPressed = !isPausedLocal && heavyAttackEdgeRef.current;
+        heavyAttackEdgeRef.current = false;
+
+        const feintJustPressed = !isPausedLocal && feintEdgeRef.current;
+        feintEdgeRef.current = false;
 
         const dashJustPressed = !isPausedLocal && dashEdgeRef.current;
         dashEdgeRef.current = false;
@@ -822,52 +949,35 @@ export default function App() {
             rightMouseHeldRef.current ||
             Boolean(cvSnap && cvSnap.active && (cvSnap.isShieldRaised || cvSnap.isOpenPalm)));
 
-        // Multiplayer: send input to authoritative server & smoothly extrapolate between snapshots
+        // Multiplayer: send input to authoritative server, predict local fighter & interpolate remote fighter
         if (state.mode === 'multiplayer') {
-          mpClientRef.current?.sendInput(moveDir, guardHeld, attackJustPressed, dashJustPressed);
+          const activeSlot = mpSlotRef.current ?? 1;
+          const sendRes = mpClientRef.current?.sendInput(
+            moveDir,
+            guardHeld,
+            attackJustPressed,
+            dashJustPressed,
+            attackDirection,
+            heavyAttackJustPressed,
+            feintJustPressed
+          );
+          const inputSeqForFrame =
+            sendRes?.seq ?? mpClientRef.current?.getCurrentInputSeq() ?? 1;
 
-          const simDt = clampDeltaTime(dt);
-          if (simDt > 0) {
-            state.cameraTrauma = Math.max(0, state.cameraTrauma - simDt * 1.9);
-            state.player.hitFlashTimer = Math.max(0, state.player.hitFlashTimer - simDt);
-            state.bot.hitFlashTimer = Math.max(0, state.bot.hitFlashTimer - simDt);
-            state.player.ghostHp +=
-              (state.player.hp - state.player.ghostHp) * (1 - Math.exp(-5 * simDt));
-            state.bot.ghostHp +=
-              (state.bot.hp - state.bot.ghostHp) * (1 - Math.exp(-5 * simDt));
-
-            if (state.hitstopTimer <= 0 && state.countdownTimer <= 0 && state.winner === null) {
-              const prevPx = state.player.x;
-              const prevBx = state.bot.x;
-              state.player.x = Math.max(
-                -ARENA_HALF_WIDTH,
-                Math.min(ARENA_HALF_WIDTH, state.player.x + state.player.vx * simDt)
-              );
-              state.bot.x = Math.max(
-                -ARENA_HALF_WIDTH,
-                Math.min(ARENA_HALF_WIDTH, state.bot.x + state.bot.vx * simDt)
-              );
-              if (state.bot.x - state.player.x < MIN_FIGHTER_SEPARATION) {
-                const mid = (state.player.x + state.bot.x) * 0.5;
-                state.player.x = Math.max(-ARENA_HALF_WIDTH, mid - MIN_FIGHTER_SEPARATION * 0.5);
-                state.bot.x = Math.min(ARENA_HALF_WIDTH, mid + MIN_FIGHTER_SEPARATION * 0.5);
-              }
-              state.player.walkDistance += Math.abs(state.player.x - prevPx);
-              state.bot.walkDistance += Math.abs(state.bot.x - prevBx);
-              if (state.player.phaseDuration > 0) {
-                state.player.phaseTimer = Math.min(
-                  state.player.phaseDuration,
-                  state.player.phaseTimer + simDt
-                );
-              }
-              if (state.bot.phaseDuration > 0) {
-                state.bot.phaseTimer = Math.min(
-                  state.bot.phaseDuration,
-                  state.bot.phaseTimer + simDt
-                );
-              }
-            }
-          }
+          netcodeRef.current.stepRenderFrame(
+            state,
+            dt,
+            activeSlot,
+            inputSeqForFrame,
+            moveDir,
+            guardHeld,
+            attackJustPressed,
+            dashJustPressed,
+            performance.now(),
+            attackDirection,
+            heavyAttackJustPressed,
+            feintJustPressed
+          );
 
           sfxRef.current.tickAmbient(state.location, true, dt);
           if (state.player.walkDistance - lastFootstepDistRef.current >= 0.92) {
@@ -891,6 +1001,9 @@ export default function App() {
         stepDuelSimulation(state, dt, {
           moveDir,
           attackJustPressed,
+          heavyAttackJustPressed,
+          feintJustPressed,
+          attackDirection,
           guardHeld,
           dashJustPressed,
           realDt: rawDt,
@@ -907,6 +1020,8 @@ export default function App() {
         processCombatEvents(state.events, false);
 
         if (state.screen !== prevScreen && state.screen === 'gameover') {
+          const oppName = getLocationSpec(state.location).opponentName;
+          recordCompletedMatch(state, false, oppName);
           setEndStats({
             winner: state.winner,
             botHpRemaining: state.bot.hp,
@@ -930,15 +1045,22 @@ export default function App() {
       () =>
         visionEnabledRef.current && (duelRef.current.mode === 'solo' || mpSlotRef.current === 1)
           ? visionRef.current.getSnapshot().armTarget
-          : undefined
+          : undefined,
+      loadSavedGraphicsQuality('high')
     );
 
     arenaRef.current = handle;
+    const metricsTimer = window.setInterval(() => {
+      if (arenaRef.current) {
+        setRenderMetrics(arenaRef.current.getRenderMetrics());
+      }
+    }, 500);
     return () => {
+      window.clearInterval(metricsTimer);
       handle.dispose();
       arenaRef.current = null;
     };
-  }, [processCombatEvents, syncBodyState]);
+  }, [processCombatEvents, recordCompletedMatch, syncBodyState]);
 
   // Global Keyboard & Focus-Loss Hygiene
   useEffect(() => {
@@ -976,11 +1098,17 @@ export default function App() {
         return;
       }
 
-      if (cur === 'title' && !showAudit) {
+      if (cur === 'title' && !showAudit && !showProgression) {
         if ((e.code === 'Enter' || e.code === 'Space') && duelModeRef.current === 'solo') {
           e.preventDefault();
           startNewDuel();
         }
+        return;
+      }
+
+      if (showProgression && e.code === 'Escape') {
+        e.preventDefault();
+        setShowProgression(false);
         return;
       }
 
@@ -1017,6 +1145,18 @@ export default function App() {
           sfxRef.current.unlock();
           attackEdgeRef.current = true;
         }
+      } else if (e.code === 'KeyF' || e.code === 'KeyQ') {
+        e.preventDefault();
+        if (!e.repeat) {
+          sfxRef.current.unlock();
+          heavyAttackEdgeRef.current = true;
+        }
+      } else if (e.code === 'KeyC') {
+        e.preventDefault();
+        if (!e.repeat) {
+          sfxRef.current.unlock();
+          feintEdgeRef.current = true;
+        }
       } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyK') {
         e.preventDefault();
         if (!e.repeat) {
@@ -1052,6 +1192,7 @@ export default function App() {
     handleSelectLocation,
     handleSelectWeapon,
     showAudit,
+    showProgression,
     startNewDuel,
     toggleMute,
     togglePause,
@@ -1105,6 +1246,10 @@ export default function App() {
           onSelectWeapon={handleSelectWeapon}
           visionEnabled={visionEnabled}
           onToggleVision={() => setVisionEnabled((v) => !v)}
+          graphicsQuality={graphicsQuality}
+          onSelectGraphicsQuality={handleSelectGraphicsQuality}
+          playerProfile={playerProfile}
+          onOpenProgression={() => setShowProgression(true)}
           onStart={startNewDuel}
           onOpenAudit={() => setShowAudit(true)}
           wsStatus={wsStatus}
@@ -1112,8 +1257,7 @@ export default function App() {
           mpBusy={mpBusy}
           mpPlayerName={mpPlayerName}
           onChangeMpPlayerName={(name) => {
-            setMpPlayerName(name);
-            mpPlayerNameRef.current = name;
+            handleChangeProfileName(name);
             if (mpRoomRef.current) {
               mpClientRef.current?.updateLoadout({ name });
             }
@@ -1140,11 +1284,16 @@ export default function App() {
           visionStatus={visionStatus}
           videoRef={videoRef}
           pipCanvasRef={pipCanvasRef}
+          graphicsQuality={graphicsQuality}
+          renderMetrics={renderMetrics}
+          onCycleGraphicsQuality={handleCycleGraphicsQuality}
           onSelectLocation={handleSelectLocation}
           onSelectWeapon={handleSelectWeapon}
           onToggleMute={toggleMute}
           onPause={togglePause}
           onRestart={startNewDuel}
+          onRecalibrateVision={handleRecalibrateVision}
+          onChangeVisionSensitivity={handleChangeVisionSensitivity}
           mpSlot={mpSlot}
           mpRoomCode={mpRoom?.code ?? null}
           mpP1Name={mpRoom?.players[1]?.name ?? 'Pemain 1'}
@@ -1162,6 +1311,8 @@ export default function App() {
           botHpRemaining={endStats.botHpRemaining}
           playerHpRemaining={endStats.playerHpRemaining}
           stats={endStats.stats}
+          lastMatchReward={lastMatchReward}
+          onOpenProgression={() => setShowProgression(true)}
           selectedLocation={selectedLocation}
           onSelectLocation={handleSelectLocation}
           selectedDifficulty={selectedDifficulty}
@@ -1170,6 +1321,8 @@ export default function App() {
           onSelectCharacter={handleSelectCharacter}
           selectedWeapon={selectedWeapon}
           onSelectWeapon={handleSelectWeapon}
+          graphicsQuality={graphicsQuality}
+          onSelectGraphicsQuality={handleSelectGraphicsQuality}
           onResume={togglePause}
           onRestart={startNewDuel}
           onReturnTitle={returnToTitle}
@@ -1181,6 +1334,13 @@ export default function App() {
       )}
 
       {showAudit && <AuditModal onClose={() => setShowAudit(false)} />}
+      {showProgression && (
+        <ProgressionModal
+          profile={playerProfile}
+          onChangeDisplayName={handleChangeProfileName}
+          onClose={() => setShowProgression(false)}
+        />
+      )}
     </main>
   );
 }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 export interface RomanCrowdAndLegionHandle {
   update: (elapsed: number) => void;
+  setShadowsEnabled: (enabled: boolean) => void;
   dispose: () => void;
 }
 
@@ -24,6 +25,33 @@ interface LegionPose {
 
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
+const _parentMat = new THREE.Matrix4();
+const _localMat = new THREE.Matrix4();
+const _worldMat = new THREE.Matrix4();
+const _posVec = new THREE.Vector3();
+const _quat = new THREE.Quaternion();
+const _euler = new THREE.Euler();
+const _scaleVec = new THREE.Vector3();
+
+function composeWorldMatrix(
+  parentMat: THREE.Matrix4,
+  lx: number,
+  ly: number,
+  lz: number,
+  rx = 0,
+  ry = 0,
+  rz = 0,
+  sx = 1,
+  sy = 1,
+  sz = 1
+): THREE.Matrix4 {
+  _posVec.set(lx, ly, lz);
+  _euler.set(rx, ry, rz);
+  _quat.setFromEuler(_euler);
+  _scaleVec.set(sx, sy, sz);
+  _localMat.compose(_posVec, _quat, _scaleVec);
+  return _worldMat.multiplyMatrices(parentMat, _localMat);
+}
 
 export function buildRomanColosseumPopulation(
   scene: THREE.Scene,
@@ -37,6 +65,8 @@ export function buildRomanColosseumPopulation(
 ): RomanCrowdAndLegionHandle {
   const trackedGeos: THREE.BufferGeometry[] = [];
   const trackedMats: THREE.Material[] = [];
+  const trackedInstanced: THREE.InstancedMesh[] = [];
+  const shadowCasters: THREE.Object3D[] = [];
 
   const trackG = <T extends THREE.BufferGeometry>(g: T): T => {
     trackedGeos.push(g);
@@ -45,6 +75,15 @@ export function buildRomanColosseumPopulation(
   const trackM = <T extends THREE.Material>(m: T): T => {
     trackedMats.push(m);
     return m;
+  };
+  const trackI = (inst: THREE.InstancedMesh, castsShadow = false): THREE.InstancedMesh => {
+    trackedInstanced.push(inst);
+    if (castsShadow) {
+      inst.castShadow = enableShadows;
+      inst.receiveShadow = enableShadows;
+      shadowCasters.push(inst);
+    }
+    return inst;
   };
 
   // ============================================================================
@@ -81,12 +120,12 @@ export function buildRomanColosseumPopulation(
     })
   );
 
-  const crowdBodyInst = new THREE.InstancedMesh(tunicBodyGeo, crowdClothMat, TOTAL_SPECTATORS);
-  const crowdHeadInst = new THREE.InstancedMesh(headGeo, crowdSkinMat, TOTAL_SPECTATORS);
+  const crowdBodyInst = trackI(new THREE.InstancedMesh(tunicBodyGeo, crowdClothMat, TOTAL_SPECTATORS), true);
+  const crowdHeadInst = trackI(new THREE.InstancedMesh(headGeo, crowdSkinMat, TOTAL_SPECTATORS), true);
 
   // Animate 180 raised cheering arms for vivid crowd energy
   const CHEER_ARMS = 180;
-  const cheerArmInst = new THREE.InstancedMesh(crowdArmGeo, crowdClothMat, CHEER_ARMS);
+  const cheerArmInst = trackI(new THREE.InstancedMesh(crowdArmGeo, crowdClothMat, CHEER_ARMS));
   cheerArmInst.frustumCulled = false;
 
   const togaPalette = [
@@ -153,10 +192,6 @@ export function buildRomanColosseumPopulation(
 
   crowdBodyInst.instanceMatrix.needsUpdate = true;
   if (crowdBodyInst.instanceColor) crowdBodyInst.instanceColor.needsUpdate = true;
-  crowdBodyInst.castShadow = enableShadows;
-  crowdBodyInst.receiveShadow = enableShadows;
-  crowdHeadInst.castShadow = enableShadows;
-  crowdHeadInst.receiveShadow = enableShadows;
   crowdBodyInst.computeBoundingSphere();
   crowdHeadInst.computeBoundingSphere();
   if (cheerArmInst.instanceColor) cheerArmInst.instanceColor.needsUpdate = true;
@@ -166,6 +201,7 @@ export function buildRomanColosseumPopulation(
 
   // ============================================================================
   // 2. ROMAN LEGIONARIES, CENTURION OFFICERS & GOLDEN EAGLE STANDARD BEARERS
+  //    (Instanced across 20 guards to cut ~250 draw calls down to ~22 batched calls)
   // ============================================================================
   const legionPlacements: LegionPose[] = [
     // Left Foreground Organized Formation (clearly visible on left flank)
@@ -195,7 +231,7 @@ export function buildRomanColosseumPopulation(
     { x: 8.65, z: -5.45, yaw: -0.55, role: 'legionary' },
   ];
 
-  // Shared Roman military materials (varied roughness for cloth, iron, bronze & gold)
+  // Shared Roman military materials
   const redTunicMat = trackM(
     new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.86, metalness: 0.03 })
   );
@@ -252,135 +288,125 @@ export function buildRomanColosseumPopulation(
   const eagleBodyGeo = trackG(new THREE.OctahedronGeometry(0.16, 0));
   const eagleWingGeo = trackG(new THREE.BoxGeometry(0.48, 0.15, 0.035));
 
-  const legionGroup = new THREE.Group();
+  const N = legionPlacements.length;
+  const officers = legionPlacements.filter((p) => p.role === 'officer');
+  const nonOfficers = legionPlacements.filter((p) => p.role !== 'officer');
+  const standards = legionPlacements.filter((p) => p.role === 'standard');
+  const shieldBearers = legionPlacements.filter((p) => p.role !== 'standard');
 
-  legionPlacements.forEach((pos) => {
-    const soldier = new THREE.Group();
-    soldier.position.set(pos.x, 0, pos.z);
-    soldier.rotation.y = pos.yaw;
+  const legInst = trackI(new THREE.InstancedMesh(legGeo, crowdSkinMat, N * 2), true);
+  const sandalInst = trackI(new THREE.InstancedMesh(sandalGeo, leatherSandalMat, N * 2), true);
+  const skirtInst = trackI(new THREE.InstancedMesh(tunicSkirtGeo, redTunicMat, N), true);
+  const ironTorsoInst = trackI(new THREE.InstancedMesh(loricaGeo, ironArmorMat, nonOfficers.length), true);
+  const officerTorsoInst = trackI(new THREE.InstancedMesh(loricaGeo, bronzeHelmetMat, officers.length), true);
+  const bandInst = trackI(new THREE.InstancedMesh(loricaBandGeo, ironArmorMat, nonOfficers.length * 3), true);
+  const shoulderInst = trackI(new THREE.InstancedMesh(shoulderGuardGeo, ironArmorMat, nonOfficers.length), true);
+  const cloakInst = trackI(new THREE.InstancedMesh(cloakGeo, redCloakMat, N), true);
+  const headInst = trackI(new THREE.InstancedMesh(headSphereGeo, crowdSkinMat, N), true);
+  const galeaInst = trackI(new THREE.InstancedMesh(galeaDomeGeo, bronzeHelmetMat, N), true);
+  const neckGuardInst = trackI(new THREE.InstancedMesh(neckGuardGeo, bronzeHelmetMat, N), true);
+  const cheekInst = trackI(new THREE.InstancedMesh(cheekGuardGeo, bronzeHelmetMat, N * 2), true);
+  const crestInst = trackI(new THREE.InstancedMesh(transverseCrestGeo, redTunicMat, officers.length), true);
+  const scutumInst = trackI(new THREE.InstancedMesh(scutumArcGeo, legionScutumMat, shieldBearers.length), true);
+  const umboInst = trackI(new THREE.InstancedMesh(umboGeo, bronzeHelmetMat, shieldBearers.length), true);
+  const pilumShaftInst = trackI(new THREE.InstancedMesh(pilumShaftGeo, woodSpearMat, shieldBearers.length), true);
+  const pilumIronInst = trackI(new THREE.InstancedMesh(pilumIronGeo, ironArmorMat, shieldBearers.length), true);
+  const pilumTipInst = trackI(new THREE.InstancedMesh(pilumTipGeo, ironArmorMat, shieldBearers.length), true);
+  const standardPoleInst = trackI(new THREE.InstancedMesh(standardPoleGeo, woodSpearMat, standards.length), true);
+  const crossBarInst = trackI(new THREE.InstancedMesh(crossBarGeo, goldEagleMat, standards.length), true);
+  const eagleBodyInst = trackI(new THREE.InstancedMesh(eagleBodyGeo, goldEagleMat, standards.length), true);
+  const eagleWingInst = trackI(new THREE.InstancedMesh(eagleWingGeo, goldEagleMat, standards.length), true);
 
-    // Bare calves + leather Caligae sandals
-    for (const sx of [-0.1, 0.1]) {
-      const leg = new THREE.Mesh(legGeo, crowdSkinMat);
-      leg.position.set(sx, 0.41, 0);
-      soldier.add(leg);
+  let officerIdx = 0;
+  let nonOfficerIdx = 0;
+  let bandIdx = 0;
+  let standardIdx = 0;
+  let shieldIdx = 0;
+  const _scutumWorldMat = new THREE.Matrix4();
 
-      const sandal = new THREE.Mesh(sandalGeo, leatherSandalMat);
-      sandal.position.set(sx, 0.04, 0.035);
-      soldier.add(sandal);
-    }
+  legionPlacements.forEach((pos, i) => {
+    _parentMat.makeRotationY(pos.yaw);
+    _parentMat.setPosition(pos.x, 0, pos.z);
 
-    // Red Roman military tunic skirt
-    const skirt = new THREE.Mesh(tunicSkirtGeo, redTunicMat);
-    skirt.position.y = 0.84;
-    soldier.add(skirt);
+    // Legs & sandals
+    legInst.setMatrixAt(i * 2, composeWorldMatrix(_parentMat, -0.1, 0.41, 0));
+    legInst.setMatrixAt(i * 2 + 1, composeWorldMatrix(_parentMat, 0.1, 0.41, 0));
+    sandalInst.setMatrixAt(i * 2, composeWorldMatrix(_parentMat, -0.1, 0.04, 0.035));
+    sandalInst.setMatrixAt(i * 2 + 1, composeWorldMatrix(_parentMat, 0.1, 0.04, 0.035));
 
-    // Torso: Officer bronze muscle cuirass vs Legionary banded Lorica Segmentata
-    const torsoMat = pos.role === 'officer' ? bronzeHelmetMat : ironArmorMat;
-    const torso = new THREE.Mesh(loricaGeo, torsoMat);
-    torso.position.y = 1.24;
-    soldier.add(torso);
+    // Skirt & cloak
+    skirtInst.setMatrixAt(i, composeWorldMatrix(_parentMat, 0, 0.84, 0));
+    cloakInst.setMatrixAt(i, composeWorldMatrix(_parentMat, 0, 1.12, -0.2, 0.08, 0, 0));
 
-    if (pos.role !== 'officer') {
-      for (const by of [1.08, 1.2, 1.32]) {
-        const band = new THREE.Mesh(loricaBandGeo, ironArmorMat);
-        band.rotation.x = Math.PI / 2;
-        band.position.y = by;
-        soldier.add(band);
-      }
-      const shoulderPlates = new THREE.Mesh(shoulderGuardGeo, ironArmorMat);
-      shoulderPlates.position.y = 1.44;
-      soldier.add(shoulderPlates);
-    }
+    // Head + Galea Helmet
+    headInst.setMatrixAt(i, composeWorldMatrix(_parentMat, 0, 1.62, 0));
+    galeaInst.setMatrixAt(i, composeWorldMatrix(_parentMat, 0, 1.64, 0));
+    neckGuardInst.setMatrixAt(i, composeWorldMatrix(_parentMat, 0, 1.56, -0.02));
+    cheekInst.setMatrixAt(i * 2, composeWorldMatrix(_parentMat, -0.115, 1.57, 0.04));
+    cheekInst.setMatrixAt(i * 2 + 1, composeWorldMatrix(_parentMat, 0.115, 1.57, 0.04));
 
-    // Draped red military cloak (Sagum)
-    const cloak = new THREE.Mesh(cloakGeo, redCloakMat);
-    cloak.position.set(0, 1.12, -0.2);
-    cloak.rotation.x = 0.08;
-    soldier.add(cloak);
-
-    // Head + Bronze Galea Helmet with cheek guards & neck guard
-    const head = new THREE.Mesh(headSphereGeo, crowdSkinMat);
-    head.position.y = 1.62;
-    soldier.add(head);
-
-    const galea = new THREE.Mesh(galeaDomeGeo, bronzeHelmetMat);
-    galea.position.y = 1.64;
-    soldier.add(galea);
-
-    const neckGuard = new THREE.Mesh(neckGuardGeo, bronzeHelmetMat);
-    neckGuard.position.set(0, 1.56, -0.02);
-    soldier.add(neckGuard);
-
-    for (const cx of [-0.115, 0.115]) {
-      const cheek = new THREE.Mesh(cheekGuardGeo, bronzeHelmetMat);
-      cheek.position.set(cx, 1.57, 0.04);
-      soldier.add(cheek);
-    }
-
+    // Torso & armor
     if (pos.role === 'officer') {
-      const crest = new THREE.Mesh(transverseCrestGeo, redTunicMat);
-      crest.position.set(0, 1.84, 0);
-      soldier.add(crest);
-    }
-
-    // Rectangular Scutum Shield held on left flank
-    if (pos.role !== 'standard') {
-      const scutum = new THREE.Mesh(scutumArcGeo, legionScutumMat);
-      scutum.position.set(-0.24, 1.02, 0.05);
-      scutum.rotation.y = -Math.PI * 0.35;
-      soldier.add(scutum);
-
-      const umbo = new THREE.Mesh(umboGeo, bronzeHelmetMat);
-      umbo.scale.set(1, 1, 0.5);
-      umbo.position.set(0, 0, 0.46);
-      scutum.add(umbo);
-    }
-
-    // Right hand: Pila Spear OR Golden Eagle Military Standard (Aquila)
-    if (pos.role === 'standard') {
-      const pole = new THREE.Mesh(standardPoleGeo, woodSpearMat);
-      pole.position.set(0.32, 1.38, 0.16);
-      soldier.add(pole);
-
-      const crossBar = new THREE.Mesh(crossBarGeo, goldEagleMat);
-      crossBar.position.set(0.32, 2.52, 0.16);
-      soldier.add(crossBar);
-
-      // Golden Roman Eagle (Aquila) with spread wings
-      const eagleBody = new THREE.Mesh(eagleBodyGeo, goldEagleMat);
-      eagleBody.position.set(0.32, 2.82, 0.16);
-      soldier.add(eagleBody);
-
-      const eagleWings = new THREE.Mesh(eagleWingGeo, goldEagleMat);
-      eagleWings.position.set(0.32, 2.86, 0.16);
-      soldier.add(eagleWings);
+      officerTorsoInst.setMatrixAt(officerIdx, composeWorldMatrix(_parentMat, 0, 1.24, 0));
+      crestInst.setMatrixAt(officerIdx, composeWorldMatrix(_parentMat, 0, 1.84, 0));
+      officerIdx++;
     } else {
-      const shaft = new THREE.Mesh(pilumShaftGeo, woodSpearMat);
-      shaft.position.set(0.3, 1.02, 0.16);
-      soldier.add(shaft);
-
-      const shank = new THREE.Mesh(pilumIronGeo, ironArmorMat);
-      shank.position.set(0.3, 2.15, 0.16);
-      soldier.add(shank);
-
-      const tip = new THREE.Mesh(pilumTipGeo, ironArmorMat);
-      tip.position.set(0.3, 2.44, 0.16);
-      soldier.add(tip);
+      ironTorsoInst.setMatrixAt(nonOfficerIdx, composeWorldMatrix(_parentMat, 0, 1.24, 0));
+      for (const by of [1.08, 1.2, 1.32]) {
+        bandInst.setMatrixAt(bandIdx++, composeWorldMatrix(_parentMat, 0, by, 0, Math.PI / 2, 0, 0));
+      }
+      shoulderInst.setMatrixAt(nonOfficerIdx, composeWorldMatrix(_parentMat, 0, 1.44, 0));
+      nonOfficerIdx++;
     }
 
-    if (enableShadows) {
-      soldier.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.castShadow = true;
-          obj.receiveShadow = true;
-        }
-      });
-    }
+    // Shield + Weapons / Aquila Standard
+    if (pos.role === 'standard') {
+      standardPoleInst.setMatrixAt(standardIdx, composeWorldMatrix(_parentMat, 0.32, 1.38, 0.16));
+      crossBarInst.setMatrixAt(standardIdx, composeWorldMatrix(_parentMat, 0.32, 2.52, 0.16));
+      eagleBodyInst.setMatrixAt(standardIdx, composeWorldMatrix(_parentMat, 0.32, 2.82, 0.16));
+      eagleWingInst.setMatrixAt(standardIdx, composeWorldMatrix(_parentMat, 0.32, 2.86, 0.16));
+      standardIdx++;
+    } else {
+      const scutumWorld = composeWorldMatrix(_parentMat, -0.24, 1.02, 0.05, 0, -Math.PI * 0.35, 0);
+      _scutumWorldMat.copy(scutumWorld);
+      scutumInst.setMatrixAt(shieldIdx, _scutumWorldMat);
+      umboInst.setMatrixAt(shieldIdx, composeWorldMatrix(_scutumWorldMat, 0, 0, 0.46, 0, 0, 0, 1, 1, 0.5));
 
-    legionGroup.add(soldier);
+      pilumShaftInst.setMatrixAt(shieldIdx, composeWorldMatrix(_parentMat, 0.3, 1.02, 0.16));
+      pilumIronInst.setMatrixAt(shieldIdx, composeWorldMatrix(_parentMat, 0.3, 2.15, 0.16));
+      pilumTipInst.setMatrixAt(shieldIdx, composeWorldMatrix(_parentMat, 0.3, 2.44, 0.16));
+      shieldIdx++;
+    }
   });
 
+  const legionGroup = new THREE.Group();
+  for (const inst of [
+    legInst,
+    sandalInst,
+    skirtInst,
+    ironTorsoInst,
+    officerTorsoInst,
+    bandInst,
+    shoulderInst,
+    cloakInst,
+    headInst,
+    galeaInst,
+    neckGuardInst,
+    cheekInst,
+    crestInst,
+    scutumInst,
+    umboInst,
+    pilumShaftInst,
+    pilumIronInst,
+    pilumTipInst,
+    standardPoleInst,
+    crossBarInst,
+    eagleBodyInst,
+    eagleWingInst,
+  ]) {
+    inst.computeBoundingSphere();
+    legionGroup.add(inst);
+  }
   scene.add(legionGroup);
 
   // Instanced grounded contact & directional cast shadows for all 20 legionaries & standard bearers
@@ -395,10 +421,8 @@ export function buildRomanColosseumPopulation(
       polygonOffsetFactor: -2,
     })
   );
-  const legionContactInst = new THREE.InstancedMesh(
-    legionContactGeo,
-    legionContactMat,
-    legionPlacements.length
+  const legionContactInst = trackI(
+    new THREE.InstancedMesh(legionContactGeo, legionContactMat, legionPlacements.length)
   );
 
   const legionCastGeo = trackG(new THREE.PlaneGeometry(2.35, 0.94));
@@ -412,10 +436,8 @@ export function buildRomanColosseumPopulation(
       polygonOffsetFactor: -1,
     })
   );
-  const legionCastInst = new THREE.InstancedMesh(
-    legionCastGeo,
-    legionCastMat,
-    legionPlacements.length
+  const legionCastInst = trackI(
+    new THREE.InstancedMesh(legionCastGeo, legionCastMat, legionPlacements.length)
   );
   const worldShadowAngle = Math.atan2(-sunShadowDir.z, sunShadowDir.x);
 
@@ -474,12 +496,12 @@ export function buildRomanColosseumPopulation(
   const BLDG_COUNT = 24;
   const bldgGeo = trackG(new THREE.BoxGeometry(3.4, 5.2, 3.2));
   const pedimentGeo = trackG(new THREE.ConeGeometry(2.6, 1.6, 4));
-  const bldgInst = new THREE.InstancedMesh(bldgGeo, cityMat, BLDG_COUNT);
-  const roofInst = new THREE.InstancedMesh(pedimentGeo, roofMat, BLDG_COUNT);
+  const bldgInst = trackI(new THREE.InstancedMesh(bldgGeo, cityMat, BLDG_COUNT));
+  const roofInst = trackI(new THREE.InstancedMesh(pedimentGeo, roofMat, BLDG_COUNT));
 
   const CYPRESS_COUNT = 32;
   const cypressGeo = trackG(new THREE.ConeGeometry(0.65, 4.8, 7));
-  const cypressInst = new THREE.InstancedMesh(cypressGeo, cypressMat, CYPRESS_COUNT);
+  const cypressInst = trackI(new THREE.InstancedMesh(cypressGeo, cypressMat, CYPRESS_COUNT));
 
   for (let i = 0; i < BLDG_COUNT; i++) {
     const angle = Math.PI * 0.25 + (i / (BLDG_COUNT - 1)) * (Math.PI * 1.5);
@@ -518,7 +540,6 @@ export function buildRomanColosseumPopulation(
   cypressInst.computeBoundingSphere();
   scene.add(cypressInst);
 
-  // Unused stone refs kept clean if extended
   void travertineMat;
   void warmStoneMat;
 
@@ -543,12 +564,18 @@ export function buildRomanColosseumPopulation(
     cheerArmInst.instanceMatrix.needsUpdate = true;
   };
 
-  // Run initial crowd arm frame immediately so t=0 renders arms in position
   update(0);
 
   return {
     update,
+    setShadowsEnabled: (enabled: boolean) => {
+      for (let i = 0; i < shadowCasters.length; i++) {
+        shadowCasters[i].castShadow = enabled;
+        shadowCasters[i].receiveShadow = enabled;
+      }
+    },
     dispose: () => {
+      trackedInstanced.forEach((inst) => inst.dispose());
       trackedGeos.forEach((g) => g.dispose());
       trackedMats.forEach((m) => m.dispose());
     },

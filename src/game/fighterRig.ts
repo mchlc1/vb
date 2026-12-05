@@ -32,6 +32,7 @@ export interface FighterRig {
     facingSign: number,
     armOverride?: ArmTrackingTarget
   ) => void;
+  setShadowsEnabled: (enabled: boolean) => void;
   dispose: () => void;
 }
 
@@ -765,19 +766,19 @@ export function createGladiatorRig(
   umboBoss.position.set(0, 0, 0.42);
   shieldMesh.add(umboBoss);
 
-  if (enableShadows) {
-    root.traverse((obj) => {
-      if (
-        obj instanceof THREE.Mesh &&
-        obj !== contactShadow &&
-        obj !== directionalCastShadow &&
-        obj !== slashArcMesh
-      ) {
-        obj.castShadow = true;
-        obj.receiveShadow = true;
-      }
-    });
-  }
+  const shadowMeshes: THREE.Mesh[] = [];
+  root.traverse((obj) => {
+    if (
+      obj instanceof THREE.Mesh &&
+      obj !== contactShadow &&
+      obj !== directionalCastShadow &&
+      obj !== slashArcMesh
+    ) {
+      shadowMeshes.push(obj);
+      obj.castShadow = enableShadows;
+      obj.receiveShadow = enableShadows;
+    }
+  });
 
   let activeCharacterId: CharacterId | null = null;
   let activeIsHuman: boolean | null = null;
@@ -947,47 +948,65 @@ export function createGladiatorRig(
       targetSpinePitch = 0.08 + Math.max(0, -armOverride.shoulderPitch - 0.5) * 0.08;
     }
 
+    const isHeavy = fighter.attackKind === 'heavy';
+    const atkDir = fighter.attackDirection ?? 'mid';
+    const guardDir = fighter.guardDirection ?? 'mid';
+    const heavyWindupBoost = isHeavy ? 1.24 : 1.0;
+
     if (fighter.phase === 'WINDUP') {
       const w = Math.sin(p * Math.PI * 0.5);
-      targetHipsY = 0.93;
+      const dirShoulderShift = atkDir === 'high' ? -0.45 : atkDir === 'low' ? 0.52 : 0;
+      const dirPitchShift = atkDir === 'high' ? -0.14 : atkDir === 'low' ? 0.18 : 0;
+      targetHipsY = atkDir === 'low' ? 0.84 : 0.93;
       if (isThrustWeapon) {
-        targetSpinePitch = -0.05 * w;
-        targetSpineYaw = -0.58 * w;
-        targetRShoulderX = THREE.MathUtils.lerp(-0.32, isShortKeris ? 0.42 : 0.58, w);
-        targetRShoulderZ = -0.3 * w;
+        targetSpinePitch = (-0.06 * heavyWindupBoost + dirPitchShift) * w;
+        targetSpineYaw = -0.62 * heavyWindupBoost * w;
+        targetRShoulderX = THREE.MathUtils.lerp(-0.32, (isShortKeris ? 0.42 : 0.58) + dirShoulderShift, w);
+        targetRShoulderZ = -0.34 * heavyWindupBoost * w;
         targetRElbowX = THREE.MathUtils.lerp(-1.25, -1.55, w);
         targetRWristX = -0.15;
       } else {
-        targetSpinePitch = -0.08 * w;
-        targetSpineYaw = -0.65 * w;
-        targetRShoulderX = -2.2 * w - 0.3;
-        targetRShoulderZ = -0.5 * w;
+        targetSpinePitch = (-0.1 * heavyWindupBoost + dirPitchShift) * w;
+        targetSpineYaw = -0.68 * heavyWindupBoost * w;
+        targetRShoulderX = (-2.25 * heavyWindupBoost + dirShoulderShift) * w - 0.3;
+        targetRShoulderZ = -0.52 * heavyWindupBoost * w;
         targetRElbowX = -1.1;
         targetRWristX = -0.25;
       }
-      swordEdgeMat.emissiveIntensity = activeEra === 'majapahit' ? 0.18 + w * 0.3 : 0.25 + w * 0.9;
+      swordEdgeMat.emissiveIntensity =
+        (activeEra === 'majapahit' ? 0.2 + w * 0.34 : 0.28 + w * 0.92) * (isHeavy ? 1.45 : 1.0);
     } else if (fighter.phase === 'ACTIVE') {
       const swingCurve = 1 - Math.pow(1 - p, 3);
-      targetHipsY = 0.91;
+      const dirActivePitch = atkDir === 'high' ? -0.36 : atkDir === 'low' ? 0.46 : 0;
+      targetHipsY = atkDir === 'low' ? 0.78 : 0.91;
+      slashArcMesh.position.y = atkDir === 'high' ? 0.82 : atkDir === 'low' ? 0.24 : 0.56;
       if (isThrustWeapon) {
-        targetSpinePitch = 0.3;
-        targetSpineYaw = THREE.MathUtils.lerp(-0.58, 0.45, swingCurve);
-        targetRShoulderX = THREE.MathUtils.lerp(0.58, -1.42, swingCurve);
+        targetSpinePitch = 0.28 + (atkDir === 'low' ? 0.18 : atkDir === 'high' ? -0.16 : 0);
+        targetSpineYaw = THREE.MathUtils.lerp(-0.58, 0.48, swingCurve);
+        targetRShoulderX = THREE.MathUtils.lerp(0.58, -1.42 + dirActivePitch, swingCurve);
         targetRShoulderZ = THREE.MathUtils.lerp(-0.3, 0.05, swingCurve);
-        targetRElbowX = THREE.MathUtils.lerp(-1.55, -0.08, swingCurve);
-        targetRWristX = THREE.MathUtils.lerp(-0.15, 0.12, swingCurve);
-        slashArcMesh.rotation.z = THREE.MathUtils.lerp(0.25, -0.1, swingCurve);
+        targetRElbowX = THREE.MathUtils.lerp(-1.55, -0.06, swingCurve);
+        targetRWristX = THREE.MathUtils.lerp(-0.15, 0.14, swingCurve);
+        slashArcMesh.rotation.z = THREE.MathUtils.lerp(0.28, -0.12, swingCurve);
       } else {
-        targetSpinePitch = 0.28;
-        targetSpineYaw = THREE.MathUtils.lerp(-0.65, 0.72, swingCurve);
-        targetRShoulderX = THREE.MathUtils.lerp(-2.35, 0.68, swingCurve);
+        targetSpinePitch = 0.26 + (atkDir === 'low' ? 0.2 : atkDir === 'high' ? -0.14 : 0);
+        targetSpineYaw = THREE.MathUtils.lerp(-0.68, 0.76, swingCurve);
+        targetRShoulderX = THREE.MathUtils.lerp(-2.35 + dirActivePitch, 0.7 + dirActivePitch * 0.5, swingCurve);
         targetRShoulderZ = THREE.MathUtils.lerp(-0.5, 0.28, swingCurve);
-        targetRElbowX = THREE.MathUtils.lerp(-1.05, -0.18, swingCurve);
-        targetRWristX = THREE.MathUtils.lerp(-0.2, 0.45, swingCurve);
-        slashArcMesh.rotation.z = THREE.MathUtils.lerp(0.65, -0.55, swingCurve);
+        targetRElbowX = THREE.MathUtils.lerp(-1.05, -0.16, swingCurve);
+        targetRWristX = THREE.MathUtils.lerp(-0.2, 0.46, swingCurve);
+        slashArcMesh.rotation.z =
+          atkDir === 'high'
+            ? THREE.MathUtils.lerp(1.05, -0.35, swingCurve)
+            : atkDir === 'low'
+            ? THREE.MathUtils.lerp(-0.25, -0.95, swingCurve)
+            : THREE.MathUtils.lerp(0.65, -0.55, swingCurve);
       }
-      targetSlashOpacity = Math.sin(p * Math.PI) * (activeEra === 'majapahit' ? 0.42 : 0.72);
-      swordEdgeMat.emissiveIntensity = activeEra === 'majapahit' ? 0.35 : 0.95;
+      targetSlashOpacity =
+        Math.sin(p * Math.PI) *
+        (activeEra === 'majapahit' ? 0.44 : 0.74) *
+        (isHeavy ? 1.25 : 1.0);
+      swordEdgeMat.emissiveIntensity = (activeEra === 'majapahit' ? 0.38 : 0.98) * (isHeavy ? 1.35 : 1.0);
     } else if (fighter.phase === 'RECOVERY') {
       const rec = p;
       targetSpinePitch = THREE.MathUtils.lerp(0.24, 0.08, rec);
@@ -1017,11 +1036,11 @@ export function createGladiatorRig(
       targetRShoulderZ = -0.9;
       swordEdgeMat.emissiveIntensity = 0;
     } else if (fighter.isGuarding) {
-      targetHipsY = 0.92;
-      targetSpinePitch = 0.12;
+      targetHipsY = guardDir === 'low' ? 0.82 : guardDir === 'high' ? 0.96 : 0.92;
+      targetSpinePitch = guardDir === 'low' ? 0.26 : guardDir === 'high' ? -0.02 : 0.12;
       targetSpineYaw = 0.42;
-      targetLShoulderX = -1.1;
-      targetLElbowX = -0.58;
+      targetLShoulderX = guardDir === 'high' ? -1.48 : guardDir === 'low' ? -0.78 : -1.1;
+      targetLElbowX = guardDir === 'high' ? -0.42 : guardDir === 'low' ? -0.82 : -0.58;
       targetRShoulderX = -0.78;
       targetRElbowX = -1.25;
       targetShieldScale = 1.05 * characterShieldScale;
@@ -1029,6 +1048,7 @@ export function createGladiatorRig(
       shieldMesh.rotation.y = THREE.MathUtils.damp(shieldMesh.rotation.y, 0.05, 18, dt);
       swordEdgeMat.emissiveIntensity = 0.14;
     } else {
+      slashArcMesh.position.y = 0.56;
       shieldMesh.rotation.x = THREE.MathUtils.damp(shieldMesh.rotation.x, 0.78, 16, dt);
       shieldMesh.rotation.y = THREE.MathUtils.damp(shieldMesh.rotation.y, -0.22, 16, dt);
       swordEdgeMat.emissiveIntensity = 0.1;
@@ -1115,6 +1135,12 @@ export function createGladiatorRig(
     armorMat,
     coreMat,
     updatePose,
+    setShadowsEnabled: (enabled: boolean) => {
+      for (let i = 0; i < shadowMeshes.length; i++) {
+        shadowMeshes[i].castShadow = enabled;
+        shadowMeshes[i].receiveShadow = enabled;
+      }
+    },
     dispose: () => {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());

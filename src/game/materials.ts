@@ -18,6 +18,7 @@ export interface ProceduralTextureSet {
   jarikMap: THREE.CanvasTexture;
   tamengMap: THREE.CanvasTexture;
   thatchMap: THREE.CanvasTexture;
+  setAnisotropy: (anisotropy: number) => void;
   dispose: () => void;
 }
 
@@ -451,6 +452,29 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     jarikMap,
     tamengMap,
     thatchMap,
+    setAnisotropy: (anisotropy: number) => {
+      const clamped = Math.max(1, Math.min(maxAnisotropy, Math.floor(anisotropy)));
+      const anisoMaps = [
+        arenaFloorMap,
+        arenaFloorBump,
+        travertineMap,
+        travertineBump,
+        scutumMap,
+        redBrickMap,
+        redBrickBump,
+        courtyardFloorMap,
+        mudFloorMap,
+        jarikMap,
+        tamengMap,
+        thatchMap,
+      ];
+      for (const tex of anisoMaps) {
+        if (tex.anisotropy !== clamped) {
+          tex.anisotropy = clamped;
+          tex.needsUpdate = true;
+        }
+      }
+    },
     dispose: () => {
       arenaFloorMap.dispose();
       arenaFloorBump.dispose();

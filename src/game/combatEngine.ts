@@ -1,6 +1,11 @@
 import { getCharacterSpec, type CharacterId } from './characters.ts';
 import { isMajapahitLocation, type LocationId } from './locations.ts';
-import { getWeaponSpec, type WeaponId } from './weapons.ts';
+import {
+  getWeaponSpec,
+  type AttackDirection,
+  type AttackKind,
+  type WeaponId,
+} from './weapons.ts';
 
 export type GameScreenState = 'title' | 'playing' | 'paused' | 'gameover';
 export type DuelMode = 'solo' | 'multiplayer';
@@ -25,6 +30,8 @@ export type CombatEventType =
   | 'HIT_PLAYER'
   | 'CLASH_BLOCK'
   | 'PERFECT_PARRY'
+  | 'GUARD_BREAK'
+  | 'FEINT'
   | 'WHIFF'
   | 'DASH'
   | 'VICTORY'
@@ -37,6 +44,7 @@ export interface CombatEvent {
   x: number;
   y: number;
   heavy?: boolean;
+  direction?: AttackDirection;
 }
 
 export interface FighterState {
@@ -57,11 +65,18 @@ export interface FighterState {
   hasRegisteredHit: boolean;
   isGuarding: boolean;
   guardTimer: number;
+  guardDirection: AttackDirection;
+  parryCooldown: number;
+  attackDirection: AttackDirection;
+  attackKind: AttackKind;
+  feintCooldown: number;
   comboStep: number;
   hitFlashTimer: number;
   invulnTimer: number;
   walkDistance: number;
   attackBufferTimer: number;
+  heavyBuffered: boolean;
+  bufferedDirection: AttackDirection;
   dashCooldown: number;
 }
 
@@ -199,6 +214,9 @@ export interface PlayerActionInputs {
   attackJustPressed: boolean;
   guardHeld: boolean;
   dashJustPressed: boolean;
+  attackDirection?: AttackDirection;
+  heavyAttackJustPressed?: boolean;
+  feintJustPressed?: boolean;
 }
 
 export interface StepInputs extends PlayerActionInputs {
@@ -222,6 +240,7 @@ export const BOT_RECOVERY_DURATION = 0.24;
 
 export const PERFECT_PARRY_WINDOW = 0.26;
 export const ATTACK_BUFFER_WINDOW = 0.13;
+export const FEINT_STAMINA_COST = 9;
 
 function createFighter(
   id: 'player' | 'bot',
@@ -250,11 +269,18 @@ function createFighter(
     hasRegisteredHit: false,
     isGuarding: false,
     guardTimer: 0,
+    guardDirection: 'mid',
+    parryCooldown: 0,
+    attackDirection: 'mid',
+    attackKind: 'light',
+    feintCooldown: 0,
     comboStep: 0,
     hitFlashTimer: 0,
     invulnTimer: 0,
     walkDistance: 0,
     attackBufferTimer: 0,
+    heavyBuffered: false,
+    bufferedDirection: 'mid',
     dashCooldown: 0,
   };
 }
@@ -435,7 +461,9 @@ function startAttack(
   fighter: FighterState,
   windupDuration: number,
   isCounterBonus = false,
-  staminaCost = 14
+  staminaCost = 14,
+  direction: AttackDirection = 'mid',
+  kind: AttackKind = 'light'
 ): boolean {
   if (fighter.phase !== 'IDLE' && fighter.phase !== 'RECOVERY') return false;
   if (fighter.stamina < staminaCost) return false;
@@ -446,7 +474,41 @@ function startAttack(
   fighter.phaseDuration = isCounterBonus ? windupDuration * 0.78 : windupDuration;
   fighter.hasRegisteredHit = false;
   fighter.isGuarding = false;
-  fighter.comboStep = (fighter.comboStep + 1) % 3;
+  fighter.attackDirection = direction;
+  fighter.attackKind = kind;
+  fighter.comboStep = kind === 'heavy' ? 2 : (fighter.comboStep + 1) % 3;
+  return true;
+}
+
+function tryFeintCancel(state: DuelState, fighter: FighterState, opponent: FighterState): boolean {
+  if (fighter.phase !== 'WINDUP' || fighter.feintCooldown > 0) return false;
+  const progress = getPhaseProgress(fighter);
+  if (progress < 0.08 || progress > 0.92) return false;
+  if (fighter.stamina < FEINT_STAMINA_COST) return false;
+
+  fighter.stamina = Math.max(0, fighter.stamina - FEINT_STAMINA_COST);
+  fighter.phase = 'IDLE';
+  fighter.phaseTimer = 0;
+  fighter.phaseDuration = 0;
+  fighter.hasRegisteredHit = false;
+  fighter.feintCooldown = 0.28;
+  fighter.vx *= 0.35;
+
+  state.events.push({
+    type: 'FEINT',
+    label: 'TIPUAN!',
+    x: fighter.x,
+    y: 1.55,
+    direction: fighter.attackDirection,
+  });
+
+  // In solo mode, feinting close to an observant AI can bait out a defensive reaction
+  if (state.mode === 'solo' && fighter.id === 'player' && opponent.phase === 'IDLE') {
+    const dist = Math.abs(fighter.x - opponent.x);
+    if (dist <= 3.1 && state.botAi.decisionTimer > 0.04) {
+      state.botAi.decisionTimer = 0.04;
+    }
+  }
   return true;
 }
 
@@ -476,6 +538,28 @@ function advanceFighterPhase(
   }
 }
 
+export function getEffectiveStrikeReach(
+  attacker: FighterState,
+  defender: FighterState,
+  baseRange: number
+): number {
+  const weaponSpec = getWeaponSpec(attacker.weapon);
+  let reach = baseRange;
+  if (attacker.attackDirection === 'high') {
+    reach += weaponSpec.moveset.highReachBonus;
+  } else if (attacker.attackDirection === 'low') {
+    reach += weaponSpec.moveset.lowReachBonus;
+  }
+  if (attacker.attackKind === 'heavy') {
+    reach += 0.14;
+  }
+  // Extended hurtbox when defender commits forward into a strike
+  if (defender.phase === 'WINDUP' || defender.phase === 'ACTIVE') {
+    reach += 0.18;
+  }
+  return reach;
+}
+
 function resolveStrikeImpact(
   state: DuelState,
   attacker: FighterState,
@@ -489,34 +573,50 @@ function resolveStrikeImpact(
 
   attacker.hasRegisteredHit = true;
 
+  const weaponSpec = getWeaponSpec(attacker.weapon);
+  const effectiveRange = getEffectiveStrikeReach(attacker, defender, strikeRange);
   const dist = Math.abs(attacker.x - defender.x);
   const contactX = (attacker.x + defender.x) * 0.5;
+  const contactY =
+    attacker.attackDirection === 'high'
+      ? 1.75
+      : attacker.attackDirection === 'low'
+      ? 0.95
+      : 1.45;
 
-  if (dist > strikeRange || defender.invulnTimer > 0) {
+  if (dist > effectiveRange || defender.invulnTimer > 0) {
     state.events.push({
       type: 'WHIFF',
       x: attacker.x + (attacker.id === 'player' ? 1.1 : -1.1),
-      y: 1.45,
+      y: contactY,
+      direction: attacker.attackDirection,
     });
     return;
   }
 
-  // Defender is guarding: check Perfect Parry vs Standard Block
+  // Defender is guarding: check Directional Perfect Parry vs Standard Block / Guard Break
   const diffSpec = getDifficultySpec(state.difficulty);
   const isPvp = state.mode === 'multiplayer';
   const defenderChar = defender.isHuman ? getCharacterSpec(defender.character) : null;
-  const parryWindow = defender.isHuman
-    ? (PERFECT_PARRY_WINDOW + (defenderChar?.parryWindowBonus ?? 0)) *
-      (isPvp ? 1.0 : diffSpec.playerParryWindowMult)
-    : PERFECT_PARRY_WINDOW * 0.72;
+  const matchedDirection = defender.guardDirection === attacker.attackDirection;
+  const oppositeDirection =
+    (defender.guardDirection === 'high' && attacker.attackDirection === 'low') ||
+    (defender.guardDirection === 'low' && attacker.attackDirection === 'high');
+
+  const dirParryScale = matchedDirection ? 1.1 : oppositeDirection ? 0.78 : 1.0;
+  const parryWindow =
+    (defender.isHuman
+      ? (PERFECT_PARRY_WINDOW + (defenderChar?.parryWindowBonus ?? 0)) *
+        (isPvp ? 1.0 : diffSpec.playerParryWindowMult)
+      : PERFECT_PARRY_WINDOW * 0.72) * dirParryScale;
 
   if (defender.isGuarding && defender.phase !== 'STUNNED' && defender.phase !== 'KO') {
     if (defender.guardTimer <= parryWindow) {
       // Perfect Parry!
       attacker.phase = 'STUNNED';
       attacker.phaseTimer = 0;
-      attacker.phaseDuration = 0.75;
-      attacker.vx = attacker.id === 'player' ? -5.5 : 5.5;
+      attacker.phaseDuration = attacker.attackKind === 'heavy' ? 0.88 : 0.75;
+      attacker.vx = attacker.id === 'player' ? -5.8 : 5.8;
 
       defender.stamina = Math.min(defender.maxStamina, defender.stamina + 28);
       defender.hitFlashTimer = 0.08;
@@ -540,25 +640,32 @@ function resolveStrikeImpact(
 
       state.events.push({
         type: 'PERFECT_PARRY',
-        label: 'PERFECT PARRY!',
+        label: matchedDirection && attacker.attackDirection !== 'mid' ? 'PARRY SEMPURNA!' : 'PERFECT PARRY!',
         x: contactX,
-        y: 1.5,
+        y: contactY,
         heavy: true,
+        direction: attacker.attackDirection,
       });
       return;
     }
 
-    // Standard Block (more physically taxing in gritty Majapahit combat)
-    const chipDamage = Math.max(1, Math.round(3 * (defenderChar?.blockDamageScale ?? 1)));
-    const blockStaminaCost = isMajapahitLocation(state.location) ? 20 : 16;
+    // Standard Block (Heavy & misdirected swings drain heavy stamina and can shatter guard!)
+    const isHeavy = attacker.attackKind === 'heavy';
+    const mismatchMult = oppositeDirection ? 1.85 : matchedDirection ? 0.9 : 1.0;
+    const chipDamage = Math.max(
+      1,
+      Math.round((isHeavy ? 6 : 3) * mismatchMult * (defenderChar?.blockDamageScale ?? 1))
+    );
+    const baseBlockDrain = isMajapahitLocation(state.location) ? 20 : 16;
+    const blockStaminaCost = isHeavy
+      ? Math.round(weaponSpec.moveset.guardBreakDrain * (oppositeDirection ? 1.25 : 1.0))
+      : Math.round(baseBlockDrain * (oppositeDirection ? 1.35 : 1.0));
+
     defender.hp = Math.max(0, defender.hp - chipDamage);
     defender.stamina = Math.max(0, defender.stamina - blockStaminaCost);
-    defender.hitFlashTimer = 0.04;
-    defender.vx = defender.id === 'player' ? -3.0 : 3.0;
-    attacker.vx = attacker.id === 'player' ? -1.8 : 1.8;
-
-    state.hitstopTimer = 0.036;
-    state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.3);
+    defender.hitFlashTimer = 0.05;
+    defender.vx = defender.id === 'player' ? (isHeavy ? -4.8 : -3.0) : isHeavy ? 4.8 : 3.0;
+    attacker.vx = attacker.id === 'player' ? -1.6 : 1.6;
 
     if (attacker.id === 'player') {
       state.stats.damageDealt += chipDamage;
@@ -566,35 +673,71 @@ function resolveStrikeImpact(
       state.stats.damageTaken += chipDamage;
     }
 
+    if (defender.stamina <= 0 && (isHeavy || oppositeDirection)) {
+      defender.isGuarding = false;
+      defender.guardTimer = 0;
+      defender.phase = 'STUNNED';
+      defender.phaseTimer = 0;
+      defender.phaseDuration = 0.65;
+      state.hitstopTimer = 0.072;
+      state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.64);
+      state.events.push({
+        type: 'GUARD_BREAK',
+        label: 'PERISAI PECAH!',
+        damage: chipDamage,
+        x: contactX,
+        y: contactY,
+        heavy: true,
+        direction: attacker.attackDirection,
+      });
+      return;
+    }
+
+    state.hitstopTimer = isHeavy ? 0.048 : 0.036;
+    state.cameraTrauma = Math.min(1, state.cameraTrauma + (isHeavy ? 0.42 : 0.3));
     state.events.push({
       type: 'CLASH_BLOCK',
-      label: 'BLOCKED',
+      label: oppositeDirection ? 'TEMBUS BLOK!' : 'BLOCKED',
       damage: chipDamage,
       x: contactX,
-      y: 1.45,
-      heavy: false,
+      y: contactY,
+      heavy: isHeavy,
+      direction: attacker.attackDirection,
     });
     return;
   }
 
   // Clean Hit!
   const stunnedBonus = defender.phase === 'STUNNED' ? 1.5 : 1.0;
-  const comboBonus = attacker.comboStep === 2 ? 1.2 : 1.0;
-  const finalDamage = Math.round(baseDamage * stunnedBonus * comboBonus);
+  const isHeavy = attacker.attackKind === 'heavy';
+  const comboBonus =
+    attacker.comboStep === 2 && !isHeavy ? weaponSpec.moveset.comboFinisherMult : 1.0;
+  const heavyMult = isHeavy ? weaponSpec.moveset.heavyDamageMult : 1.0;
+  const finalDamage = Math.round(baseDamage * stunnedBonus * comboBonus * heavyMult);
 
   defender.hp = Math.max(0, defender.hp - finalDamage);
-  defender.hitFlashTimer = 0.09;
-  defender.vx = defender.id === 'player' ? -5.8 : 5.8;
+  defender.hitFlashTimer = isHeavy ? 0.13 : 0.09;
+  defender.vx = defender.id === 'player' ? (isHeavy ? -7.4 : -5.8) : isHeavy ? 7.4 : 5.8;
 
-  if (defender.phase === 'WINDUP') {
-    // Counter-hit interrupts enemy windup
+  if (defender.phase === 'WINDUP' || isHeavy) {
+    // Counter-hit or heavy strike interrupts / staggers defender
     defender.phase = 'STUNNED';
     defender.phaseTimer = 0;
-    defender.phaseDuration = 0.28;
+    defender.phaseDuration = isHeavy ? 0.36 : 0.28;
   }
 
-  state.hitstopTimer = stunnedBonus > 1 ? 0.07 : 0.048;
-  state.cameraTrauma = Math.min(1, state.cameraTrauma + (stunnedBonus > 1 ? 0.65 : 0.42));
+  state.hitstopTimer = stunnedBonus > 1 || isHeavy ? 0.072 : 0.048;
+  state.cameraTrauma = Math.min(
+    1,
+    state.cameraTrauma + (stunnedBonus > 1 || isHeavy ? 0.68 : 0.42)
+  );
+
+  const dirTag =
+    attacker.attackDirection === 'high'
+      ? 'ATAS '
+      : attacker.attackDirection === 'low'
+      ? 'BAWAH '
+      : '';
 
   if (attacker.id === 'player') {
     state.stats.damageDealt += finalDamage;
@@ -605,11 +748,17 @@ function resolveStrikeImpact(
     state.stats.p2CurrentCombo = 0;
     state.events.push({
       type: 'HIT_BOT',
-      label: stunnedBonus > 1 ? `COUNTER -${finalDamage}` : `-${finalDamage} HP`,
+      label:
+        stunnedBonus > 1
+          ? `COUNTER -${finalDamage}`
+          : isHeavy
+          ? `BERAT ${dirTag}-${finalDamage}`
+          : `-${finalDamage} HP`,
       damage: finalDamage,
       x: contactX,
-      y: 1.5,
-      heavy: stunnedBonus > 1 || attacker.comboStep === 2,
+      y: contactY,
+      heavy: stunnedBonus > 1 || isHeavy || attacker.comboStep === 2,
+      direction: attacker.attackDirection,
     });
   } else {
     state.stats.damageTaken += finalDamage;
@@ -621,11 +770,17 @@ function resolveStrikeImpact(
     }
     state.events.push({
       type: 'HIT_PLAYER',
-      label: stunnedBonus > 1 && isPvp ? `COUNTER -${finalDamage}` : `-${finalDamage} HP`,
+      label:
+        stunnedBonus > 1 && isPvp
+          ? `COUNTER -${finalDamage}`
+          : isHeavy
+          ? `BERAT -${finalDamage}`
+          : `-${finalDamage} HP`,
       damage: finalDamage,
       x: contactX,
-      y: 1.5,
+      y: contactY,
       heavy: true,
+      direction: attacker.attackDirection,
     });
   }
 }
@@ -645,6 +800,14 @@ function updateBotAi(state: DuelState, dt: number) {
     bot.guardTimer += dt;
   }
 
+  const pickBotDir = (): AttackDirection => {
+    if (diff.id === 'normal') return 'mid';
+    const r = Math.random();
+    if (r < 0.28) return 'high';
+    if (r < 0.54) return 'low';
+    return 'mid';
+  };
+
   // Aggressive combo follow-up right inside late RECOVERY on harder difficulties
   if (
     bot.phase === 'RECOVERY' &&
@@ -654,13 +817,28 @@ function updateBotAi(state: DuelState, dt: number) {
     botAi.decisionTimer <= 0.14 &&
     Math.random() < diff.botFollowUpChance
   ) {
-    const windup = BOT_WINDUP_DURATION * diff.botWindupMult * 0.88;
-    if (startAttack(bot, windup, player.phase === 'STUNNED', 12)) {
+    const useHeavy = diff.id === 'brutal' && bot.stamina >= 36 && Math.random() < 0.35;
+    const windup =
+      BOT_WINDUP_DURATION *
+      diff.botWindupMult *
+      (useHeavy ? 1.25 : 0.88);
+    if (
+      startAttack(
+        bot,
+        windup,
+        player.phase === 'STUNNED',
+        useHeavy ? 24 : 12,
+        pickBotDir(),
+        useHeavy ? 'heavy' : 'light'
+      )
+    ) {
       bot.vx = -3.8;
       state.events.push({
         type: 'BOT_TELEGRAPH',
         x: bot.x,
         y: 1.65,
+        heavy: useHeavy,
+        direction: bot.attackDirection,
       });
       botAi.decisionTimer = 0.62 * diff.botDecisionMult;
       return;
@@ -708,6 +886,8 @@ function updateBotAi(state: DuelState, dt: number) {
       if (bot.stamina >= 18 && defenseRoll < diff.botGuardChance) {
         botAi.policy = 'COUNTER';
         bot.isGuarding = true;
+        bot.guardDirection =
+          diff.id === 'brutal' || Math.random() < 0.6 ? player.attackDirection : 'mid';
         // Harder difficulties can time a fresh shield parry instead of late block
         bot.guardTimer =
           Math.random() < diff.botParryChance ? 0 : PERFECT_PARRY_WINDOW * 0.72 + 0.03;
@@ -751,19 +931,32 @@ function updateBotAi(state: DuelState, dt: number) {
       const punishBias = playerVulnerable ? 0.84 : 0.62;
       if (roll < punishBias) {
         botAi.policy = 'RUSHER';
-        const windup = BOT_WINDUP_DURATION * diff.botWindupMult;
-        if (startAttack(bot, windup, player.phase === 'STUNNED', 13)) {
+        const useHeavy = diff.id !== 'normal' && player.isGuarding && bot.stamina >= 32 && Math.random() < 0.45;
+        const windup = BOT_WINDUP_DURATION * diff.botWindupMult * (useHeavy ? 1.28 : 1.0);
+        if (
+          startAttack(
+            bot,
+            windup,
+            player.phase === 'STUNNED',
+            useHeavy ? 24 : 13,
+            pickBotDir(),
+            useHeavy ? 'heavy' : 'light'
+          )
+        ) {
           if (dist > 1.7) bot.vx = -3.4;
           state.events.push({
             type: 'BOT_TELEGRAPH',
             x: bot.x,
             y: 1.65,
+            heavy: useHeavy,
+            direction: bot.attackDirection,
           });
         }
         botAi.decisionTimer = 0.72 * diff.botDecisionMult;
       } else if (roll < punishBias + 0.22) {
         botAi.policy = 'COUNTER';
         bot.isGuarding = true;
+        bot.guardDirection = 'mid';
         bot.guardTimer = 0;
         botAi.decisionTimer = 0.52 * diff.botDecisionMult;
       } else {
@@ -776,12 +969,13 @@ function updateBotAi(state: DuelState, dt: number) {
       botAi.policy = 'FEINT';
       botAi.lungeActive = true;
       const windup = BOT_WINDUP_DURATION * diff.botWindupMult * 1.02;
-      if (startAttack(bot, windup, false, 14)) {
+      if (startAttack(bot, windup, false, 14, pickBotDir(), 'light')) {
         bot.vx = -5.4;
         state.events.push({
           type: 'BOT_TELEGRAPH',
           x: bot.x,
           y: 1.65,
+          direction: bot.attackDirection,
         });
       }
       botAi.decisionTimer = 0.74 * diff.botDecisionMult;
@@ -809,6 +1003,7 @@ function applyHumanFighterInputs(
 ) {
   const charSpec = getCharacterSpec(fighter.character);
   const weaponSpec = getWeaponSpec(fighter.weapon);
+  const requestedDir: AttackDirection = inputs.attackDirection ?? 'mid';
 
   if (fighter.phase === 'IDLE' && !fighter.isGuarding) {
     fighter.stamina = Math.min(
@@ -817,21 +1012,38 @@ function applyHumanFighterInputs(
     );
   }
 
-  if (inputs.attackJustPressed) {
+  // Feint cancel inside WINDUP
+  if (inputs.feintJustPressed && tryFeintCancel(state, fighter, opponent)) {
+    return;
+  }
+
+  if (inputs.heavyAttackJustPressed) {
     fighter.attackBufferTimer = ATTACK_BUFFER_WINDOW;
+    fighter.heavyBuffered = true;
+    fighter.bufferedDirection = requestedDir;
+  } else if (inputs.attackJustPressed) {
+    fighter.attackBufferTimer = ATTACK_BUFFER_WINDOW;
+    fighter.heavyBuffered = false;
+    fighter.bufferedDirection = requestedDir;
   }
 
   if (fighter.phase === 'IDLE' || fighter.phase === 'RECOVERY') {
     if (inputs.guardHeld && fighter.stamina > 6) {
+      fighter.guardDirection = requestedDir;
       if (!fighter.isGuarding) {
         fighter.isGuarding = true;
-        fighter.guardTimer = 0;
+        // Re-guarding within 0.14s spam window starts guardTimer late to prevent parry-flicker macro exploits
+        fighter.guardTimer = fighter.parryCooldown > 0 ? 0.19 : 0;
       } else {
         fighter.guardTimer += dt;
       }
     } else {
+      if (fighter.isGuarding) {
+        fighter.parryCooldown = 0.14;
+      }
       fighter.isGuarding = false;
       fighter.guardTimer = 0;
+      fighter.guardDirection = 'mid';
     }
   } else {
     fighter.isGuarding = false;
@@ -865,17 +1077,28 @@ function applyHumanFighterInputs(
       (fighter.phase === 'RECOVERY' && getPhaseProgress(fighter) >= 0.65))
   ) {
     const counterBonus = opponent.phase === 'STUNNED';
+    const kind: AttackKind = fighter.heavyBuffered ? 'heavy' : 'light';
+    const windup =
+      kind === 'heavy'
+        ? weaponSpec.windupDuration * weaponSpec.moveset.heavyWindupMult
+        : weaponSpec.windupDuration;
+    const staminaCost =
+      kind === 'heavy' ? weaponSpec.moveset.heavyStaminaCost : weaponSpec.staminaCost;
+
     if (
       startAttack(
         fighter,
-        weaponSpec.windupDuration,
+        windup,
         counterBonus,
-        weaponSpec.staminaCost
+        staminaCost,
+        fighter.bufferedDirection,
+        kind
       )
     ) {
       fighter.attackBufferTimer = 0;
+      fighter.heavyBuffered = false;
       if (Math.abs(opponent.x - fighter.x) > 1.75) {
-        fighter.vx += facingSign * 3.2;
+        fighter.vx += facingSign * (kind === 'heavy' ? 4.1 : 3.2);
       }
     }
   }
@@ -1001,6 +1224,10 @@ export function stepDuelSimulation(
   bot.dashCooldown = Math.max(0, bot.dashCooldown - dt);
   player.attackBufferTimer = Math.max(0, player.attackBufferTimer - dt);
   bot.attackBufferTimer = Math.max(0, bot.attackBufferTimer - dt);
+  player.parryCooldown = Math.max(0, player.parryCooldown - dt);
+  bot.parryCooldown = Math.max(0, bot.parryCooldown - dt);
+  player.feintCooldown = Math.max(0, player.feintCooldown - dt);
+  bot.feintCooldown = Math.max(0, bot.feintCooldown - dt);
 
   const staminaEraMult = isMajapahitLocation(state.location) ? 0.88 : 1.0;
 
@@ -1032,23 +1259,46 @@ export function stepDuelSimulation(
   }
 
   // Advance Combat Phases & Fire Swing Audio on ACTIVE entry
+  const playerRecovery =
+    player.attackKind === 'heavy'
+      ? playerWeapon.recoveryDuration * playerWeapon.moveset.heavyRecoveryMult
+      : playerWeapon.recoveryDuration;
   advanceFighterPhase(
     player,
     dt,
     playerWeapon.activeDuration,
-    playerWeapon.recoveryDuration,
+    playerRecovery,
     () => {
-      state.events.push({ type: 'PLAYER_SWING', x: player.x + 0.8, y: 1.4 });
+      state.events.push({
+        type: 'PLAYER_SWING',
+        x: player.x + 0.8,
+        y: 1.4,
+        heavy: player.attackKind === 'heavy',
+        direction: player.attackDirection,
+      });
     }
   );
   const p2Weapon = getWeaponSpec(bot.weapon);
+  const p2Recovery = isPvp
+    ? bot.attackKind === 'heavy'
+      ? p2Weapon.recoveryDuration * p2Weapon.moveset.heavyRecoveryMult
+      : p2Weapon.recoveryDuration
+    : BOT_RECOVERY_DURATION *
+      diffSpec.botRecoveryMult *
+      (bot.attackKind === 'heavy' ? 1.25 : 1.0);
   advanceFighterPhase(
     bot,
     dt,
     isPvp ? p2Weapon.activeDuration : BOT_ACTIVE_DURATION,
-    isPvp ? p2Weapon.recoveryDuration : BOT_RECOVERY_DURATION * diffSpec.botRecoveryMult,
+    p2Recovery,
     () => {
-      state.events.push({ type: 'BOT_SWING', x: bot.x - 0.8, y: 1.4 });
+      state.events.push({
+        type: 'BOT_SWING',
+        x: bot.x - 0.8,
+        y: 1.4,
+        heavy: bot.attackKind === 'heavy',
+        direction: bot.attackDirection,
+      });
     }
   );
 

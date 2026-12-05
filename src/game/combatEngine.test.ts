@@ -402,5 +402,92 @@ test('Multiplayer mode drives Slot 2 with p2Inputs symmetrically, tracks P2 comb
   assert.equal(mpState.stats.p2PerfectParries, 1);
 });
 
+test('Heavy attack deals weapon moveset multiplier damage, drains heavy guard stamina, and triggers GUARD_BREAK', () => {
+  // 1. Clean heavy strike with Gladius (16 * 1.56 = 25 dmg)
+  const heavyState = createInitialDuelState('playing', 'gladius');
+  heavyState.player.x = 0;
+  heavyState.bot.x = 1.9;
+  stepDuelSimulation(heavyState, 0.016, {
+    ...idleInputs,
+    heavyAttackJustPressed: true,
+    attackDirection: 'high',
+  });
+  assert.equal(heavyState.player.attackKind, 'heavy');
+  assert.equal(heavyState.player.attackDirection, 'high');
+  assert.equal(heavyState.player.stamina, 100 - GLADIATOR_WEAPONS.gladius.moveset.heavyStaminaCost);
+
+  for (let i = 0; i < 6; i++) {
+    stepDuelSimulation(heavyState, 0.04, idleInputs);
+  }
+  assert.equal(
+    heavyState.bot.hp,
+    100 - Math.round(GLADIATOR_WEAPONS.gladius.damage * GLADIATOR_WEAPONS.gladius.moveset.heavyDamageMult)
+  );
+
+  // 2. Heavy HIGH strike against late LOW guard with low stamina triggers GUARD_BREAK
+  const breakState = createInitialDuelState('playing', 'golok', 'pedang', 'jawa_pandai', 'majapahit_desa');
+  breakState.player.x = 0;
+  breakState.bot.x = 1.7;
+  breakState.bot.isGuarding = true;
+  breakState.bot.guardDirection = 'low';
+  breakState.bot.guardTimer = 0.35; // past parry window
+  breakState.bot.stamina = 18;
+  breakState.player.phase = 'ACTIVE';
+  breakState.player.attackKind = 'heavy';
+  breakState.player.attackDirection = 'high';
+  breakState.player.phaseTimer = 0.04;
+  breakState.player.phaseDuration = 0.11;
+  breakState.player.hasRegisteredHit = false;
+
+  stepDuelSimulation(breakState, 0.016, idleInputs);
+  assert.equal(breakState.bot.phase, 'STUNNED');
+  assert.equal(breakState.bot.isGuarding, false);
+  assert.ok(breakState.events.some((e) => e.type === 'GUARD_BREAK'));
+});
+
+test('Feint cancels WINDUP cleanly into IDLE, costs feint stamina, deals 0 damage, and Trident low reach hits extended target', () => {
+  const state = createInitialDuelState('playing', 'trident');
+  state.player.x = -1.65;
+  state.bot.x = 1.65; // 3.30m apart: > 3.15m base Trident, <= 3.35m Trident low thrust reach!
+
+  // Start windup, advance 25%, then feint cancel -> returns to IDLE and emits FEINT
+  stepDuelSimulation(state, 0.016, { ...idleInputs, attackJustPressed: true, attackDirection: 'low' });
+  assert.equal(state.player.phase, 'WINDUP');
+  const staminaAfterWindup = state.player.stamina;
+
+  stepDuelSimulation(state, 0.03, idleInputs);
+  stepDuelSimulation(state, 0.016, { ...idleInputs, feintJustPressed: true });
+  assert.equal(state.player.phase, 'IDLE');
+  assert.equal(state.player.stamina, staminaAfterWindup - 9);
+  assert.equal(state.bot.hp, 100);
+  assert.ok(state.events.some((e) => e.type === 'FEINT'));
+
+  // Clear feint cooldown & execute Trident low strike at 3.30m
+  state.player.feintCooldown = 0;
+  stepDuelSimulation(state, 0.016, { ...idleInputs, attackJustPressed: true, attackDirection: 'low' });
+  for (let i = 0; i < 6; i++) {
+    stepDuelSimulation(state, 0.04, idleInputs);
+  }
+  assert.ok(state.bot.hp < 100, 'Trident low attack should connect at 3.30m using lowReachBonus');
+});
+
+test('Parry anti-flicker cooldown prevents instant guard drop and re-raise spamming', () => {
+  const state = createInitialDuelState('playing');
+  state.player.x = 0;
+  state.bot.x = 1.7;
+
+  // Raise guard, then drop guard (sets parryCooldown = 0.14)
+  stepDuelSimulation(state, 0.016, { ...idleInputs, guardHeld: true });
+  assert.equal(state.player.isGuarding, true);
+  stepDuelSimulation(state, 0.016, { ...idleInputs, guardHeld: false });
+  assert.equal(state.player.isGuarding, false);
+  assert.ok(state.player.parryCooldown > 0);
+
+  // Immediately flickering guard back up starts guardTimer elevated (not 0)
+  stepDuelSimulation(state, 0.016, { ...idleInputs, guardHeld: true });
+  assert.ok(state.player.guardTimer >= 0.15, `Expected anti-flicker elevated guardTimer, got ${state.player.guardTimer}`);
+});
+
+
 
 

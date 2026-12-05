@@ -3,6 +3,7 @@ import { MultiplayerRoomManager, type ClientTransport } from '../../server/multi
 import { type CharacterId } from './characters.ts';
 import { type LocationId } from './locations.ts';
 import {
+  validateClientWsMessage,
   type ClientWsMessage,
   type PlayerSlotNumber,
   type PublicRoomSummary,
@@ -10,7 +11,7 @@ import {
   type SerializedDuelSnapshot,
   type ServerWsMessage,
 } from './multiplayerProtocol.ts';
-import { type WeaponId } from './weapons.ts';
+import { type AttackDirection, type WeaponId } from './weapons.ts';
 
 export type WsConnectionStatus = 'disconnected' | 'connecting' | 'connected';
 export type TransportMode = 'ws' | 'p2p';
@@ -75,16 +76,15 @@ function parseServerMessage(raw: unknown): ServerWsMessage | null {
   return null;
 }
 
-function parseClientMessage(raw: unknown): ClientWsMessage | null {
-  try {
-    const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    if (obj && typeof obj === 'object' && typeof (obj as ClientWsMessage).type === 'string') {
-      return obj as ClientWsMessage;
+function parseRawJson(raw: unknown): unknown {
+  if (typeof raw === 'string') {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
     }
-  } catch {
-    // ignore malformed packet
   }
-  return null;
+  return raw;
 }
 
 export function getOrCreateTabClientId(): string {
@@ -132,6 +132,7 @@ export class MultiplayerClient {
   private inputSeq = 0;
   private lastSentMoveDir = 0;
   private lastSentGuard = false;
+  private lastSentAttackDir: AttackDirection = 'mid';
   private lastSentAt = 0;
 
   constructor(handlers: MultiplayerClientHandlers) {
@@ -149,6 +150,18 @@ export class MultiplayerClient {
 
   getTransportMode(): TransportMode {
     return this.transportMode;
+  }
+
+  getCurrentInputSeq(): number {
+    return Math.max(1, this.inputSeq);
+  }
+
+  resetInputSequence(): void {
+    this.inputSeq = 0;
+    this.lastSentMoveDir = 0;
+    this.lastSentGuard = false;
+    this.lastSentAttackDir = 'mid';
+    this.lastSentAt = 0;
   }
 
   connect(): void {
@@ -313,22 +326,29 @@ export class MultiplayerClient {
     moveDir: number,
     guardHeld: boolean,
     attackEdge: boolean,
-    dashEdge: boolean
-  ): void {
+    dashEdge: boolean,
+    attackDir: AttackDirection = 'mid',
+    heavyEdge = false,
+    feintEdge = false
+  ): { sent: boolean; seq: number } {
     const now = performance.now();
     const normalizedMove = Math.abs(moveDir) < 0.05 ? 0 : Math.max(-1, Math.min(1, moveDir));
     const changed =
       attackEdge ||
+      heavyEdge ||
+      feintEdge ||
       dashEdge ||
       guardHeld !== this.lastSentGuard ||
+      attackDir !== this.lastSentAttackDir ||
       Math.abs(normalizedMove - this.lastSentMoveDir) > 0.08;
 
-    if (!changed && now - this.lastSentAt < 50) {
-      return;
+    if (!changed && now - this.lastSentAt < 33) {
+      return { sent: false, seq: Math.max(1, this.inputSeq) };
     }
 
     this.lastSentMoveDir = normalizedMove;
     this.lastSentGuard = guardHeld;
+    this.lastSentAttackDir = attackDir;
     this.lastSentAt = now;
     this.inputSeq += 1;
 
@@ -339,15 +359,21 @@ export class MultiplayerClient {
       guardHeld,
       attackEdge,
       dashEdge,
+      attackDir,
+      heavyEdge,
+      feintEdge,
     };
 
     if (this.transportMode === 'p2p') {
       this.dispatchP2pOutgoing(msg);
-      return;
+      return { sent: true, seq: this.inputSeq };
     }
 
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return { sent: false, seq: this.inputSeq };
+    }
     this.send(msg);
+    return { sent: true, seq: this.inputSeq };
   }
 
   private getDefaultWsUrl(): string {
@@ -429,6 +455,7 @@ export class MultiplayerClient {
       if (this.ws !== ws) return;
       this.wsOpenedOnce = true;
       this.reconnectAttempt = 0;
+      this.resetInputSequence();
       this.setStatus('connected');
 
       // Rejoin room automatically if socket dropped mid-session
@@ -518,6 +545,7 @@ export class MultiplayerClient {
         this.handlers.onRoomLeft?.(msg.reason);
         break;
       case 'duel:start':
+        this.resetInputSequence();
         this.handlers.onDuelStart?.(msg.duel);
         break;
       case 'duel:state':
@@ -695,10 +723,13 @@ export class MultiplayerClient {
       });
 
       conn.on('data', (raw) => {
-        const parsed = parseClientMessage(raw);
-        if (parsed) {
-          manager.handleMessage(guestTransport, parsed);
+        const parsed = parseRawJson(raw);
+        const validated = validateClientWsMessage(parsed);
+        if (!validated.ok) {
+          guestTransport.send({ type: 'error', message: validated.error });
+          return;
         }
+        manager.handleMessage(guestTransport, validated.message);
       });
 
       const handleDisconnect = () => {

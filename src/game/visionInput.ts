@@ -1,11 +1,18 @@
 import {
+  AdaptiveCalibrationTracker,
+  GestureStateMachine,
+  TemporalLandmarkFilter,
+  classifyHandPose,
   computeArmTrackingAngles,
   computeBodyMoveDir,
   computeCombinedBodyMoveDir,
+  computePoseConfidence,
   computeSkeletonForwardDir,
   evaluateArmGestures,
   type ArmTrackingTarget,
+  type GestureMachineState,
   type Landmark2D,
+  type VisionCalibrationState,
 } from './visionMath';
 
 export interface VisionStateSnapshot {
@@ -18,6 +25,12 @@ export interface VisionStateSnapshot {
   isFist: boolean;
   isOpenPalm: boolean;
   isShieldRaised: boolean;
+  trackingConfidence: number;
+  handConfidence: number;
+  poseConfidence: number;
+  gestureState: GestureMachineState;
+  shoulderCenterX: number;
+  calibration: VisionCalibrationState;
   armTarget: ArmTrackingTarget;
 }
 
@@ -27,8 +40,14 @@ interface MediaPipeLandmark extends Landmark2D {
   z?: number;
 }
 
+interface MediaPipeHandedness {
+  score?: number;
+  label?: string;
+}
+
 interface MediaPipeHandsResult {
   multiHandLandmarks?: MediaPipeLandmark[][];
+  multiHandedness?: MediaPipeHandedness[];
 }
 
 interface MediaPipePoseResult {
@@ -58,6 +77,33 @@ const DEFAULT_ARM_TARGET: ArmTrackingTarget = {
   armSpeed: 0,
 };
 
+export function createDefaultVisionSnapshot(): VisionStateSnapshot {
+  return {
+    active: false,
+    modelsReady: false,
+    statusText: 'Camera standby',
+    moveLabel: 'Diam',
+    statusTone: 'neutral',
+    tiltMoveDir: 0,
+    isFist: false,
+    isOpenPalm: false,
+    isShieldRaised: false,
+    trackingConfidence: 0,
+    handConfidence: 0,
+    poseConfidence: 0,
+    gestureState: 'IDLE',
+    shoulderCenterX: 0.5,
+    calibration: {
+      calibrated: false,
+      progress: 0,
+      neutralCenterX: 0.5,
+      baselineShoulderWidth: 0,
+      swingSensitivity: 1.0,
+    },
+    armTarget: { ...DEFAULT_ARM_TARGET },
+  };
+}
+
 function loadScriptOnce(src: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const existing = document.querySelector(`script[src="${src}"]`);
@@ -84,10 +130,11 @@ export class VisionController {
   private stopped = false;
   private hands: MediaPipeRunner<MediaPipeHandsResult> | null = null;
   private pose: MediaPipeRunner<MediaPipePoseResult> | null = null;
+  private onUpdateCb: VisionCallback | null = null;
 
   private prevFist = false;
+  private prevOpenPalm = false;
   private pendingAttackEdge = false;
-  private lastSwingTriggerMs = 0;
   private lastPoseMs = performance.now();
   private prevArmWrist: Landmark2D | null = null;
   private prevHandWrist: Landmark2D | null = null;
@@ -110,21 +157,54 @@ export class VisionController {
     rightHip?: Landmark2D;
     nose?: Landmark2D;
   } | null = null;
-  private calibrationWidths: number[] = [];
-  private baselineShoulderWidth = 0;
 
-  private state: VisionStateSnapshot = {
-    active: false,
-    modelsReady: false,
-    statusText: 'Camera standby',
-    moveLabel: 'Diam',
-    statusTone: 'neutral',
-    tiltMoveDir: 0,
-    isFist: false,
-    isOpenPalm: false,
-    isShieldRaised: false,
-    armTarget: { ...DEFAULT_ARM_TARGET },
-  };
+  // CV V2 Filters, Calibration & State Machine
+  private leftShoulderFilter = new TemporalLandmarkFilter();
+  private rightShoulderFilter = new TemporalLandmarkFilter();
+  private swordShoulderFilter = new TemporalLandmarkFilter();
+  private swordElbowFilter = new TemporalLandmarkFilter();
+  private swordWristFilter = new TemporalLandmarkFilter();
+  private offShoulderFilter = new TemporalLandmarkFilter();
+  private offWristFilter = new TemporalLandmarkFilter();
+  private handWristFilter = new TemporalLandmarkFilter();
+  private calibrationTracker = new AdaptiveCalibrationTracker(14);
+  private gestureFsm = new GestureStateMachine(0.45, 310);
+
+  private state: VisionStateSnapshot = createDefaultVisionSnapshot();
+
+  public recalibrate(): void {
+    this.calibrationTracker.reset(true);
+    this.gestureFsm.reset();
+    this.state = {
+      ...this.state,
+      calibration: this.calibrationTracker.getState(),
+      statusText: 'Mengkalibrasi pose netral...',
+      statusTone: 'neutral',
+    };
+    this.onUpdateCb?.(this.state);
+  }
+
+  public setSwingSensitivity(sensitivity: number): void {
+    this.calibrationTracker.setSwingSensitivity(sensitivity);
+    this.state = {
+      ...this.state,
+      calibration: this.calibrationTracker.getState(),
+    };
+    this.onUpdateCb?.(this.state);
+  }
+
+  private computeSwingSpeedThreshold(): number {
+    // Higher sensitivity lowers required swing velocity cleanly without triggering noise
+    const sens = this.calibrationTracker.getState().swingSensitivity;
+    return 1.6 / Math.max(0.65, sens);
+  }
+
+  private updateOverallConfidence(handConf: number, poseConf: number): number {
+    if (handConf > 0.05 && poseConf > 0.05) {
+      return Math.min(1, handConf * 0.45 + poseConf * 0.55);
+    }
+    return Math.min(1, Math.max(handConf, poseConf));
+  }
 
   private drawPipOverlay() {
     const canvas = this.canvasEl;
@@ -136,15 +216,26 @@ export class VisionController {
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
 
+    // Draw calibrated neutral guide line vertically
+    const cal = this.state.calibration;
+    ctx.strokeStyle = cal.calibrated ? 'rgba(56, 189, 248, 0.35)' : 'rgba(251, 191, 36, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(cal.neutralCenterX * w, 8);
+    ctx.lineTo(cal.neutralCenterX * w, h - 20);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
     // 0. Draw Upper-Body Torso Skeleton (Shoulders, Spine & Hips)
     if (this.latestTorsoSkeleton) {
       const { leftShoulder, rightShoulder, leftHip, rightHip, nose } = this.latestTorsoSkeleton;
       const torsoColor =
         this.state.tiltMoveDir > 0.15
-          ? '#34d399' // Green when skeleton moves forward (Maju)
+          ? '#34d399'
           : this.state.tiltMoveDir < -0.15
-          ? '#fb7185' // Rose when skeleton moves back (Mundur)
-          : 'rgba(148, 163, 184, 0.75)';
+          ? '#fb7185'
+          : 'rgba(148, 163, 184, 0.78)';
 
       ctx.strokeStyle = torsoColor;
       ctx.lineWidth = 2.4;
@@ -187,7 +278,7 @@ export class VisionController {
     // 2. Draw Sword Arm Skeleton (Shoulder -> Elbow -> Wrist in Amber)
     if (this.latestArmPoints) {
       const { shoulder, elbow, wrist } = this.latestArmPoints;
-      ctx.strokeStyle = '#f59e0b';
+      ctx.strokeStyle = this.state.gestureState === 'STRIKE' ? '#f43f5e' : '#f59e0b';
       ctx.lineWidth = 3;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
@@ -228,13 +319,15 @@ export class VisionController {
     this.stopped = false;
     this.videoEl = video;
     this.canvasEl = overlayCanvas;
+    this.onUpdateCb = onUpdate;
 
     this.state = {
-      ...this.state,
+      ...createDefaultVisionSnapshot(),
       active: false,
       modelsReady: false,
       statusText: 'Memuat kamera & model pose...',
       statusTone: 'neutral',
+      calibration: this.calibrationTracker.getState(),
     };
     onUpdate(this.state);
 
@@ -269,8 +362,8 @@ export class VisionController {
       this.hands.setOptions({
         maxNumHands: 1,
         modelComplexity: 0,
-        minDetectionConfidence: 0.6,
-        minTrackingConfidence: 0.6,
+        minDetectionConfidence: 0.62,
+        minTrackingConfidence: 0.62,
       });
 
       this.pose = new window.Pose({
@@ -279,19 +372,40 @@ export class VisionController {
       this.pose.setOptions({
         modelComplexity: 0,
         smoothLandmarks: true,
-        minDetectionConfidence: 0.55,
-        minTrackingConfidence: 0.55,
+        minDetectionConfidence: 0.58,
+        minTrackingConfidence: 0.58,
       });
 
       this.hands.onResults((res) => {
         const landmarks = res.multiHandLandmarks?.[0] ?? null;
+        const rawHandConf = res.multiHandedness?.[0]?.score ?? (landmarks ? 0.72 : 0);
         this.latestHandLandmarks = landmarks;
         const nowMs = performance.now();
         const handDt = Math.max(0.016, (nowMs - this.lastHandMs) / 1000);
         this.lastHandMs = nowMs;
 
-        if (!landmarks) {
+        const handPose = classifyHandPose(
+          landmarks,
+          rawHandConf,
+          { isFist: this.prevFist, isOpenPalm: this.prevOpenPalm },
+          0.52
+        );
+
+        const smoothedHandWrist = handPose.valid
+          ? this.handWristFilter.update(landmarks?.[0], handDt)
+          : undefined;
+        if (!handPose.valid) {
+          this.handWristFilter.reset();
+        }
+
+        const totalConf = this.updateOverallConfidence(
+          handPose.valid ? handPose.confidence : 0,
+          this.state.poseConfidence
+        );
+
+        if (!landmarks || !handPose.valid) {
           this.prevFist = false;
+          this.prevOpenPalm = false;
           this.prevHandWrist = null;
           this.state = {
             ...this.state,
@@ -299,6 +413,8 @@ export class VisionController {
             modelsReady: true,
             isFist: false,
             isOpenPalm: false,
+            handConfidence: handPose.valid ? handPose.confidence : 0,
+            trackingConfidence: totalConf,
             statusText: this.state.isShieldRaised
               ? 'Angkat Tangan · Perisai!'
               : 'Arahkan tangan & lengan',
@@ -309,62 +425,70 @@ export class VisionController {
           return;
         }
 
-        const wrist = landmarks[0];
-        const mcp9 = landmarks[9];
-        const handScale = Math.max(0.06, Math.hypot(mcp9.x - wrist.x, mcp9.y - wrist.y));
+        const justClosedFist = handPose.isFist && !this.prevFist;
+        this.prevFist = handPose.isFist;
+        this.prevOpenPalm = handPose.isOpenPalm;
 
-        let closedFingers = 0;
-        for (const tipIdx of [8, 12, 16, 20]) {
-          const dist = Math.hypot(landmarks[tipIdx].x - wrist.x, landmarks[tipIdx].y - wrist.y);
-          if (dist / handScale < 1.35) closedFingers++;
-        }
-
-        const isFist = closedFingers >= 3;
-        const isOpenPalm = closedFingers === 0;
-        const justClosedFist = isFist && !this.prevFist;
-        this.prevFist = isFist;
-
-        // Measure hand wrist speed in case Pose missed a quick swing
+        // Measure hand wrist speed using smoothed wrist landmarks
         let handSpeed = this.state.armTarget.armSpeed;
-        if (this.prevHandWrist) {
+        if (smoothedHandWrist && this.prevHandWrist) {
           const hs =
-            Math.hypot(wrist.x - this.prevHandWrist.x, wrist.y - this.prevHandWrist.y) / handDt;
+            Math.hypot(
+              smoothedHandWrist.x - this.prevHandWrist.x,
+              smoothedHandWrist.y - this.prevHandWrist.y
+            ) / handDt;
           handSpeed = Math.max(handSpeed, hs);
         }
-        this.prevHandWrist = { x: wrist.x, y: wrist.y };
+        if (smoothedHandWrist) {
+          this.prevHandWrist = { x: smoothedHandWrist.x, y: smoothedHandWrist.y };
+        }
 
         const gesture = evaluateArmGestures({
           swordShoulder: this.latestArmPoints?.shoulder,
           swordWrist: this.latestArmPoints?.wrist,
           offShoulder: this.latestOffArmPoints?.shoulder,
           offWrist: this.latestOffArmPoints?.wrist,
-          handWrist: wrist,
+          handWrist: smoothedHandWrist,
           armSpeed: handSpeed,
-          isOpenPalm,
-          isFist,
+          isOpenPalm: handPose.isOpenPalm,
+          isFist: handPose.isFist,
           justClosedFist,
+          confidence: totalConf,
+          minConfidence: 0.42,
+          swingSpeedThreshold: this.computeSwingSpeedThreshold(),
         });
 
-        if (gesture.shouldSwing && nowMs - this.lastSwingTriggerMs > 260) {
+        const fsmOut = this.gestureFsm.step({
+          nowMs,
+          confidence: totalConf,
+          isShieldCandidate: gesture.isShieldRaised,
+          isStrikeCandidate: gesture.shouldSwing,
+        });
+
+        if (fsmOut.shouldTriggerStrike) {
           this.pendingAttackEdge = true;
-          this.lastSwingTriggerMs = nowMs;
         }
 
         this.state = {
           ...this.state,
           active: true,
           modelsReady: true,
-          isFist,
-          isOpenPalm,
-          isShieldRaised: gesture.isShieldRaised,
-          statusText: gesture.shouldSwing
+          isFist: handPose.isFist,
+          isOpenPalm: handPose.isOpenPalm,
+          handConfidence: handPose.confidence,
+          trackingConfidence: totalConf,
+          isShieldRaised: fsmOut.isShieldRaised,
+          gestureState: fsmOut.state,
+          statusText: fsmOut.shouldTriggerStrike || fsmOut.state === 'STRIKE'
             ? 'Ayun Lengan · Tebas!'
-            : gesture.isShieldRaised
+            : fsmOut.isShieldRaised
             ? 'Angkat Tangan · Perisai!'
+            : !this.state.calibration.calibrated
+            ? 'Kalibrasi Pose Netral...'
             : 'Siap Bertarung',
-          statusTone: gesture.shouldSwing
+          statusTone: fsmOut.shouldTriggerStrike || fsmOut.state === 'STRIKE'
             ? 'attack'
-            : gesture.isShieldRaised
+            : fsmOut.isShieldRaised
             ? 'guard'
             : 'ready',
         };
@@ -384,40 +508,55 @@ export class VisionController {
         const lm = res.poseLandmarks;
         if (!lm || !lm[11] || !lm[12]) return;
 
-        // 1. Calibrate neutral shoulder width from first 8 pose frames, then track skeleton forward/back & left/right
-        const shoulderWidth = Math.hypot(lm[11].x - lm[12].x, lm[11].y - lm[12].y);
-        if (this.calibrationWidths.length < 8 && shoulderWidth > 0.05) {
-          this.calibrationWidths.push(shoulderWidth);
-          const sum = this.calibrationWidths.reduce((a, b) => a + b, 0);
-          this.baselineShoulderWidth = sum / this.calibrationWidths.length;
-        } else if (
-          this.baselineShoulderWidth > 0 &&
-          Math.abs(shoulderWidth / this.baselineShoulderWidth - 1) < 0.06
-        ) {
-          // Very gentle adaptation only while standing still in neutral posture
-          this.baselineShoulderWidth = this.baselineShoulderWidth * 0.992 + shoulderWidth * 0.008;
-        }
+        const nowMs = performance.now();
+        const poseDt = Math.max(0.016, (nowMs - this.lastPoseMs) / 1000);
+        this.lastPoseMs = nowMs;
+
+        // Smooth upper torso shoulders temporally
+        const smoothLeftShoulder = this.leftShoulderFilter.update(lm[11], poseDt) ?? lm[11];
+        const smoothRightShoulder = this.rightShoulderFilter.update(lm[12], poseDt) ?? lm[12];
+        const poseConf = computePoseConfidence([
+          smoothLeftShoulder,
+          smoothRightShoulder,
+          lm[13],
+          lm[14],
+          lm[15],
+          lm[16],
+        ]);
+        const totalConf = this.updateOverallConfidence(this.state.handConfidence, poseConf);
+
+        // Update adaptive calibration profile
+        const calState = this.calibrationTracker.update(
+          smoothLeftShoulder,
+          smoothRightShoulder,
+          poseConf
+        );
 
         this.latestTorsoSkeleton = {
-          leftShoulder: lm[11],
-          rightShoulder: lm[12],
+          leftShoulder: smoothLeftShoulder,
+          rightShoulder: smoothRightShoulder,
           leftHip: lm[23],
           rightHip: lm[24],
           nose: lm[0],
         };
 
-        const shoulderCenterX = (lm[11].x + lm[12].x) * 0.5;
-        const lateralDir = computeBodyMoveDir(shoulderCenterX, 0.05);
+        const shoulderCenterX = (smoothLeftShoulder.x + smoothRightShoulder.x) * 0.5;
+        const lateralDir = computeBodyMoveDir(shoulderCenterX, 0.05, calState.neutralCenterX);
         const depthDir = computeSkeletonForwardDir({
-          leftShoulder: lm[11],
-          rightShoulder: lm[12],
-          baselineShoulderWidth: this.baselineShoulderWidth,
+          leftShoulder: smoothLeftShoulder,
+          rightShoulder: smoothRightShoulder,
+          baselineShoulderWidth: calState.baselineShoulderWidth,
           leftHip: lm[23],
           rightHip: lm[24],
         });
 
-        const moveDir = computeCombinedBodyMoveDir(lateralDir, depthDir);
+        const moveDir = poseConf >= 0.4 ? computeCombinedBodyMoveDir(lateralDir, depthDir) : 0;
         this.state.tiltMoveDir = moveDir;
+        this.state.poseConfidence = poseConf;
+        this.state.trackingConfidence = totalConf;
+        this.state.shoulderCenterX = shoulderCenterX;
+        this.state.calibration = calState;
+
         if (depthDir > 0.15) {
           this.state.moveLabel = 'Maju ↑';
         } else if (depthDir < -0.15) {
@@ -430,30 +569,38 @@ export class VisionController {
           this.state.moveLabel = 'Diam';
         }
 
-        // 2. Sword Arm + Off-Arm Detection
+        // Sword Arm + Off-Arm Detection with adaptive landmark smoothing
         const rVis = (lm[12]?.visibility ?? 0) + (lm[14]?.visibility ?? 0) + (lm[16]?.visibility ?? 0);
         const lVis = (lm[11]?.visibility ?? 0) + (lm[13]?.visibility ?? 0) + (lm[15]?.visibility ?? 0);
 
         const useRight = rVis >= lVis - 0.15;
-        const shoulder = useRight ? lm[12] : lm[11];
-        const elbow = useRight ? lm[14] : lm[13];
-        const wrist = useRight ? lm[16] : lm[15];
+        const rawShoulder = useRight ? lm[12] : lm[11];
+        const rawElbow = useRight ? lm[14] : lm[13];
+        const rawWrist = useRight ? lm[16] : lm[15];
 
-        const offShoulder = useRight ? lm[11] : lm[12];
-        const offElbow = useRight ? lm[13] : lm[14];
-        const offWrist = useRight ? lm[15] : lm[16];
+        const rawOffShoulder = useRight ? lm[11] : lm[12];
+        const rawOffElbow = useRight ? lm[13] : lm[14];
+        const rawOffWrist = useRight ? lm[15] : lm[16];
 
-        if (offShoulder && offElbow && offWrist && (offWrist.visibility ?? 0) > 0.35) {
-          this.latestOffArmPoints = { shoulder: offShoulder, elbow: offElbow, wrist: offWrist };
+        if (rawOffShoulder && rawOffElbow && rawOffWrist && (rawOffWrist.visibility ?? 0) > 0.42) {
+          const sOffShoulder = this.offShoulderFilter.update(rawOffShoulder, poseDt) ?? rawOffShoulder;
+          const sOffWrist = this.offWristFilter.update(rawOffWrist, poseDt) ?? rawOffWrist;
+          this.latestOffArmPoints = {
+            shoulder: sOffShoulder,
+            elbow: rawOffElbow,
+            wrist: sOffWrist,
+          };
         } else {
+          this.offShoulderFilter.reset();
+          this.offWristFilter.reset();
           this.latestOffArmPoints = null;
         }
 
-        const nowMs = performance.now();
-        const poseDt = Math.max(0.016, (nowMs - this.lastPoseMs) / 1000);
-        this.lastPoseMs = nowMs;
+        if (rawShoulder && rawElbow && rawWrist && (rawWrist.visibility ?? 1) > 0.38) {
+          const shoulder = this.swordShoulderFilter.update(rawShoulder, poseDt) ?? rawShoulder;
+          const elbow = this.swordElbowFilter.update(rawElbow, poseDt) ?? rawElbow;
+          const wrist = this.swordWristFilter.update(rawWrist, poseDt) ?? rawWrist;
 
-        if (shoulder && elbow && wrist && (wrist.visibility ?? 1) > 0.3) {
           this.latestArmPoints = { shoulder, elbow, wrist };
           const handWrist = this.latestHandLandmarks?.[0];
           const handIndex = this.latestHandLandmarks?.[5];
@@ -469,7 +616,6 @@ export class VisionController {
           this.prevArmWrist = { x: wrist.x, y: wrist.y };
           this.state.armTarget = armTarget;
 
-          // Evaluate raised-hand shield guard vs arm-swing sword strike directly from Pose + Hand!
           const gesture = evaluateArmGestures({
             swordShoulder: shoulder,
             swordWrist: wrist,
@@ -480,27 +626,46 @@ export class VisionController {
             isOpenPalm: this.state.isOpenPalm,
             isFist: this.state.isFist,
             justClosedFist: false,
+            confidence: totalConf,
+            minConfidence: 0.42,
+            swingSpeedThreshold: this.computeSwingSpeedThreshold(),
           });
 
-          this.state.isShieldRaised = gesture.isShieldRaised;
+          const fsmOut = this.gestureFsm.step({
+            nowMs,
+            confidence: totalConf,
+            isShieldCandidate: gesture.isShieldRaised,
+            isStrikeCandidate: gesture.shouldSwing,
+          });
 
-          if (gesture.shouldSwing && nowMs - this.lastSwingTriggerMs > 260) {
+          this.state.isShieldRaised = fsmOut.isShieldRaised;
+          this.state.gestureState = fsmOut.state;
+
+          if (fsmOut.shouldTriggerStrike) {
             this.pendingAttackEdge = true;
-            this.lastSwingTriggerMs = nowMs;
             this.state.statusText = 'Ayun Lengan · Tebas!';
             this.state.statusTone = 'attack';
-          } else if (gesture.isShieldRaised) {
+          } else if (fsmOut.state === 'STRIKE') {
+            this.state.statusText = 'Ayun Lengan · Tebas!';
+            this.state.statusTone = 'attack';
+          } else if (fsmOut.isShieldRaised) {
             this.state.statusText = 'Angkat Tangan · Perisai!';
             this.state.statusTone = 'guard';
+          } else if (!calState.calibrated) {
+            this.state.statusText = `Kalibrasi (${Math.round(calState.progress * 100)}%)`;
+            this.state.statusTone = 'neutral';
           } else {
             this.state.statusText = 'Siap Bertarung';
             this.state.statusTone = 'ready';
           }
         } else {
+          this.swordShoulderFilter.reset();
+          this.swordElbowFilter.reset();
+          this.swordWristFilter.reset();
           this.latestArmPoints = null;
           this.prevArmWrist = null;
           this.state.armTarget = { ...DEFAULT_ARM_TARGET };
-          this.state.isShieldRaised = this.state.isOpenPalm;
+          this.state.isShieldRaised = this.state.isOpenPalm && totalConf >= 0.45;
         }
 
         this.drawPipOverlay();
@@ -528,16 +693,13 @@ export class VisionController {
       this.rafId = requestAnimationFrame(pump);
     } catch {
       this.state = {
+        ...createDefaultVisionSnapshot(),
         active: false,
         modelsReady: false,
         statusText: 'Webcam unavailable · Use Keyboard',
         moveLabel: 'Diam',
         statusTone: 'error',
-        tiltMoveDir: 0,
-        isFist: false,
-        isOpenPalm: false,
-        isShieldRaised: false,
-        armTarget: { ...DEFAULT_ARM_TARGET },
+        calibration: this.calibrationTracker.getState(),
       };
       onUpdate(this.state);
     }
@@ -555,6 +717,7 @@ export class VisionController {
 
   public stop(): void {
     this.stopped = true;
+    this.onUpdateCb = null;
     cancelAnimationFrame(this.rafId);
     if (this.stream) {
       this.stream.getTracks().forEach((t) => t.stop());
@@ -568,6 +731,7 @@ export class VisionController {
     this.hands = null;
     this.pose = null;
     this.prevFist = false;
+    this.prevOpenPalm = false;
     this.pendingAttackEdge = false;
     this.prevArmWrist = null;
     this.prevHandWrist = null;
@@ -575,17 +739,16 @@ export class VisionController {
     this.latestOffArmPoints = null;
     this.latestTorsoSkeleton = null;
     this.latestHandLandmarks = null;
-    this.calibrationWidths = [];
-    this.baselineShoulderWidth = 0;
-    this.state = {
-      ...this.state,
-      active: false,
-      modelsReady: false,
-      tiltMoveDir: 0,
-      isFist: false,
-      isOpenPalm: false,
-      isShieldRaised: false,
-      armTarget: { ...DEFAULT_ARM_TARGET },
-    };
+    this.leftShoulderFilter.reset();
+    this.rightShoulderFilter.reset();
+    this.swordShoulderFilter.reset();
+    this.swordElbowFilter.reset();
+    this.swordWristFilter.reset();
+    this.offShoulderFilter.reset();
+    this.offWristFilter.reset();
+    this.handWristFilter.reset();
+    this.calibrationTracker.reset(true);
+    this.gestureFsm.reset();
+    this.state = createDefaultVisionSnapshot();
   }
 }
