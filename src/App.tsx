@@ -5,11 +5,17 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AuditModal } from './components/AuditModal';
-import { CombatHud, type CalloutItem, type HudSnapshot } from './components/CombatHud';
+import {
+  CombatHud,
+  type CalloutItem,
+  type HudSnapshot,
+  type ScreenFxEvent,
+  type ScreenFxKind,
+} from './components/CombatHud';
 import { GameModal } from './components/GameModal';
 import { ProgressionModal } from './components/ProgressionModal';
 import { TitleOverlay } from './components/TitleOverlay';
-import { mountArenaScene, type ArenaSceneHandle } from './game/arenaScene';
+import { mountArenaScene, type ArenaSceneHandle, type CameraPerspective } from './game/arenaScene';
 import {
   createInitialDuelState,
   setDuelDifficulty,
@@ -29,6 +35,7 @@ import {
   getLocationSpec,
   getNextLocationId,
   isMajapahitLocation,
+  isSengokuLocation,
   type LocationId,
 } from './game/locations';
 import {
@@ -71,21 +78,36 @@ import {
 } from './game/progression';
 import { syncProfileToServer } from './game/progressionClient';
 
-function getInitialParams(): { screen: GameScreenState; roomCode: string | null } {
+function getInitialParams(): {
+  screen: GameScreenState;
+  roomCode: string | null;
+  perspective: CameraPerspective;
+} {
   if (typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search);
+    const perspective: CameraPerspective =
+      params.get('perspective') === 'tpp' ? 'tpp' : 'fpp';
     const room = params.get('room');
     if (room && room.trim().length > 0) {
-      return { screen: 'title', roomCode: room.trim().toUpperCase() };
+      return { screen: 'title', roomCode: room.trim().toUpperCase(), perspective };
     }
     if (params.get('autostart') === '1') {
-      return { screen: 'playing', roomCode: null };
+      return { screen: 'playing', roomCode: null, perspective };
     }
+    return { screen: 'title', roomCode: null, perspective };
   }
-  return { screen: 'title', roomCode: null };
+  return { screen: 'title', roomCode: null, perspective: 'fpp' };
 }
 
-function buildHudSnapshot(state: DuelState): HudSnapshot {
+function buildHudSnapshot(
+  state: DuelState,
+  heldDirection?: AttackDirection,
+  isSlot2 = false
+): HudSnapshot {
+  const playerDir =
+    !isSlot2 && heldDirection ? heldDirection : state.player.attackDirection;
+  const botDir =
+    isSlot2 && heldDirection ? heldDirection : state.bot.attackDirection;
   return {
     mode: state.mode,
     location: state.location,
@@ -100,6 +122,8 @@ function buildHudSnapshot(state: DuelState): HudSnapshot {
     playerStamina: state.player.stamina,
     playerPhase: state.player.phase,
     playerGuarding: state.player.isGuarding,
+    playerDirection: playerDir,
+    playerComboStep: state.player.comboStep,
     botCharacter: state.bot.character,
     botWeapon: state.bot.weapon,
     botHp: state.bot.hp,
@@ -108,6 +132,7 @@ function buildHudSnapshot(state: DuelState): HudSnapshot {
     botStamina: state.bot.stamina,
     botPhase: state.bot.phase,
     botGuarding: state.bot.isGuarding,
+    botDirection: botDir,
     combo: state.stats.currentCombo,
     p2Combo: state.stats.p2CurrentCombo,
     elapsedTime: state.stats.elapsedTime,
@@ -134,11 +159,16 @@ export default function App() {
 
   const keysHeldRef = useRef<Set<string>>(new Set());
   const rightMouseHeldRef = useRef(false);
+  const touchMoveDirRef = useRef<-1 | 0 | 1>(0);
+  const touchGuardHeldRef = useRef(false);
+  const touchDirectionRef = useRef<AttackDirection>('mid');
   const attackEdgeRef = useRef(false);
   const heavyAttackEdgeRef = useRef(false);
   const feintEdgeRef = useRef(false);
   const dashEdgeRef = useRef(false);
   const calloutIdRef = useRef(1);
+  const screenFxIdRef = useRef(1);
+  const screenFxTimerRef = useRef<number | null>(null);
   const lastHudSyncRef = useRef(0);
   const lastFootstepDistRef = useRef(0);
   const lastP2FootstepDistRef = useRef(0);
@@ -146,6 +176,7 @@ export default function App() {
 
   const [duelMode, setDuelMode] = useState<DuelMode>(initialRoomCode ? 'multiplayer' : 'solo');
   const [screen, setScreen] = useState<GameScreenState>(initialScreen);
+  const [perspective, setPerspective] = useState<CameraPerspective>(initialParams.perspective);
   const [selectedLocation, setSelectedLocation] = useState<LocationId>('colosseum');
   const [selectedDifficulty, setSelectedDifficulty] = useState<DifficultyId>('hard');
   const [selectedCharacter, setSelectedCharacter] = useState<CharacterId>('murmillo');
@@ -159,14 +190,17 @@ export default function App() {
     winner: 'player' | 'bot' | null;
     botHpRemaining: number;
     playerHpRemaining: number;
+    botCharacter: CharacterId;
     stats: MatchStats;
   }>({
     winner: null,
     botHpRemaining: 100,
     playerHpRemaining: 120,
+    botCharacter: duelRef.current.bot.character,
     stats: { ...duelRef.current.stats },
   });
   const [callouts, setCallouts] = useState<CalloutItem[]>([]);
+  const [screenFx, setScreenFx] = useState<ScreenFxEvent | null>(null);
   const [visionStatus, setVisionStatus] = useState<VisionStateSnapshot>(() =>
     createDefaultVisionSnapshot()
   );
@@ -230,6 +264,19 @@ export default function App() {
   selectedCharacterRef.current = selectedCharacter;
   const selectedWeaponRef = useRef(selectedWeapon);
   selectedWeaponRef.current = selectedWeapon;
+  const perspectiveRef = useRef(perspective);
+  perspectiveRef.current = perspective;
+
+  const triggerScreenFx = useCallback((kind: ScreenFxKind) => {
+    const id = screenFxIdRef.current++;
+    setScreenFx({ id, kind });
+    if (screenFxTimerRef.current !== null) {
+      window.clearTimeout(screenFxTimerRef.current);
+    }
+    screenFxTimerRef.current = window.setTimeout(() => {
+      setScreenFx((cur) => (cur && cur.id === id ? null : cur));
+    }, 430);
+  }, []);
 
   const pushCallout = useCallback((text: string, tone: CalloutItem['tone']) => {
     const id = calloutIdRef.current++;
@@ -242,10 +289,17 @@ export default function App() {
   const clearInputs = useCallback(() => {
     keysHeldRef.current.clear();
     rightMouseHeldRef.current = false;
+    touchMoveDirRef.current = 0;
+    touchGuardHeldRef.current = false;
+    touchDirectionRef.current = 'mid';
     attackEdgeRef.current = false;
     heavyAttackEdgeRef.current = false;
     feintEdgeRef.current = false;
     dashEdgeRef.current = false;
+    if (screenFxTimerRef.current !== null) {
+      window.clearTimeout(screenFxTimerRef.current);
+      screenFxTimerRef.current = null;
+    }
   }, []);
 
   const syncBodyState = useCallback((nextScreen: GameScreenState) => {
@@ -312,7 +366,7 @@ export default function App() {
             if (ev.label) pushCallout(ev.label, 'amber');
             break;
           case 'PLAYER_SWING':
-            sfxRef.current.swing(false);
+            sfxRef.current.swing(Boolean(ev.heavy));
             break;
           case 'BOT_SWING':
             sfxRef.current.swing(true);
@@ -323,30 +377,45 @@ export default function App() {
           case 'HIT_BOT':
             sfxRef.current.hit(Boolean(ev.heavy));
             handle?.spawnSparkBurst(ev.x, ev.y, isSlot2 ? 0xdc2626 : 0xfbbf24, ev.heavy ? 22 : 14, 8.5);
-            if (ev.heavy) handle?.spawnShockwave(ev.x, ev.y, isSlot2 ? 0xef4444 : 0xf59e0b);
+            if (ev.heavy) {
+              handle?.spawnShockwave(ev.x, ev.y, isSlot2 ? 0xef4444 : 0xf59e0b);
+              handle?.spawnFireClash(ev.x, ev.y, 0.72);
+            }
+            if (isSlot2) triggerScreenFx('hit');
             if (ev.label) pushCallout(ev.label, isSlot2 ? 'rose' : ev.heavy ? 'amber' : 'cyan');
             break;
           case 'HIT_PLAYER':
             sfxRef.current.hit(true);
             handle?.spawnSparkBurst(ev.x, ev.y, isSlot2 ? 0xfbbf24 : 0xdc2626, 20, 8.0);
             handle?.spawnShockwave(ev.x, ev.y, isSlot2 ? 0xf59e0b : 0xef4444);
+            if (ev.heavy) handle?.spawnFireClash(ev.x, ev.y, 0.72);
+            if (!isSlot2) triggerScreenFx('hit');
             if (ev.label) pushCallout(ev.label, isSlot2 ? 'amber' : 'rose');
+            break;
+          case 'SWORD_CLASH':
+            sfxRef.current.clash(true, true);
+            handle?.spawnFireClash(ev.x, ev.y, 1.35);
+            triggerScreenFx('clash');
+            if (ev.label) pushCallout(ev.label, 'amber');
             break;
           case 'CLASH_BLOCK':
             sfxRef.current.clash(false);
-            handle?.spawnSparkBurst(ev.x, ev.y, 0xfde68a, 18, 7.8);
+            handle?.spawnFireClash(ev.x, ev.y, 0.85);
+            triggerScreenFx('clash');
             if (ev.label) pushCallout(ev.label, 'amber');
             break;
           case 'PERFECT_PARRY':
             sfxRef.current.clash(true);
-            handle?.spawnSparkBurst(ev.x, ev.y, 0xfef08a, 28, 10.5);
-            handle?.spawnShockwave(ev.x, ev.y, 0xfbbf24);
+            handle?.spawnFireClash(ev.x, ev.y, 1.15);
+            handle?.spawnShockwave(ev.x, ev.y, 0x22d3ee);
+            triggerScreenFx('parry');
             if (ev.label) pushCallout(ev.label, 'cyan');
             break;
           case 'GUARD_BREAK':
             sfxRef.current.hit(true);
-            handle?.spawnSparkBurst(ev.x, ev.y, 0xf97316, 26, 9.8);
+            handle?.spawnFireClash(ev.x, ev.y, 1.0);
             handle?.spawnShockwave(ev.x, ev.y, 0xf43f5e);
+            triggerScreenFx('guard_break');
             if (ev.label) pushCallout(ev.label, 'rose');
             break;
           case 'FEINT':
@@ -356,7 +425,14 @@ export default function App() {
             break;
           case 'DASH':
             sfxRef.current.dash();
-            handle?.spawnSparkBurst(ev.x, 0.25, 0xd6b47e, 10, 4.2);
+            triggerScreenFx('dash');
+            handle?.spawnSparkBurst(
+              ev.x,
+              duelRef.current.location === 'sengoku_bamboo' ? 0.14 : 0.25,
+              duelRef.current.location === 'sengoku_bamboo' ? 0x7a664f : 0xd6b47e,
+              10,
+              4.2
+            );
             break;
           case 'VICTORY':
             sfxRef.current.finish(!isSlot2);
@@ -369,7 +445,7 @@ export default function App() {
         }
       }
     },
-    [pushCallout]
+    [pushCallout, triggerScreenFx]
   );
 
   // Sync 3D Title preview fighters when in a Multiplayer Lobby
@@ -390,8 +466,9 @@ export default function App() {
       state.bot.isHuman = true;
     } else {
       const maj = isMajapahitLocation(room.location);
-      state.bot.character = maj ? 'jawa_prajurit' : 'murmillo';
-      state.bot.weapon = maj ? 'pedang' : 'gladius';
+      const sen = isSengokuLocation(room.location);
+      state.bot.character = sen ? 'samurai_guardian' : maj ? 'jawa_prajurit' : 'murmillo';
+      state.bot.weapon = sen ? 'yari' : maj ? 'pedang' : 'gladius';
       state.bot.isHuman = false;
     }
 
@@ -472,6 +549,7 @@ export default function App() {
           winner: snap.winner,
           botHpRemaining: snap.bot.hp,
           playerHpRemaining: snap.player.hp,
+          botCharacter: snap.bot.character,
           stats: { ...snap.stats },
         });
         setScreen('gameover');
@@ -737,6 +815,7 @@ export default function App() {
           winner: duelRef.current.winner,
           botHpRemaining: duelRef.current.bot.hp,
           playerHpRemaining: duelRef.current.player.hp,
+          botCharacter: duelRef.current.bot.character,
           stats: { ...duelRef.current.stats },
         });
         setScreen('paused');
@@ -757,6 +836,7 @@ export default function App() {
         winner: duelRef.current.winner,
         botHpRemaining: duelRef.current.bot.hp,
         playerHpRemaining: duelRef.current.player.hp,
+        botCharacter: duelRef.current.bot.character,
         stats: { ...duelRef.current.stats },
       });
       setScreen('paused');
@@ -776,6 +856,18 @@ export default function App() {
       return next;
     });
   }, []);
+
+  const togglePerspective = useCallback(() => {
+    setPerspective((prev) => {
+      const next: CameraPerspective = prev === 'fpp' ? 'tpp' : 'fpp';
+      perspectiveRef.current = next;
+      arenaRef.current?.setPerspective(next);
+      if (screenRef.current === 'playing') {
+        pushCallout(next === 'fpp' ? 'KAMERA FPP' : 'KAMERA 3PP', 'cyan');
+      }
+      return next;
+    });
+  }, [pushCallout]);
 
   const handleRecalibrateVision = useCallback(() => {
     visionRef.current.recalibrate();
@@ -907,13 +999,16 @@ export default function App() {
         const state = duelRef.current;
         if (state.screen !== 'playing') return;
 
-        // Read continuous held keys + CV tilt
+        // Read continuous held keys + touch controls + CV tilt
         const isPausedLocal = screenRef.current === 'paused';
         const keys = keysHeldRef.current;
         let moveDir = 0;
         if (!isPausedLocal) {
           if (keys.has('KeyA') || keys.has('ArrowLeft')) moveDir -= 1;
           if (keys.has('KeyD') || keys.has('ArrowRight')) moveDir += 1;
+          if (moveDir === 0 && touchMoveDirRef.current !== 0) {
+            moveDir = touchMoveDirRef.current;
+          }
         }
 
         const cvSnap = visionEnabledRef.current ? visionRef.current.getSnapshot() : null;
@@ -926,7 +1021,7 @@ export default function App() {
             ? 'high'
             : !isPausedLocal && (keys.has('KeyS') || keys.has('ArrowDown'))
             ? 'low'
-            : 'mid';
+            : touchDirectionRef.current;
 
         const attackJustPressed =
           !isPausedLocal &&
@@ -947,6 +1042,7 @@ export default function App() {
           !isPausedLocal &&
           (keys.has('KeyE') ||
             rightMouseHeldRef.current ||
+            touchGuardHeldRef.current ||
             Boolean(cvSnap && cvSnap.active && (cvSnap.isShieldRaised || cvSnap.isOpenPalm)));
 
         // Multiplayer: send input to authoritative server, predict local fighter & interpolate remote fighter
@@ -980,13 +1076,26 @@ export default function App() {
           );
 
           sfxRef.current.tickAmbient(state.location, true, dt);
+          const muddyTerrain =
+            state.location === 'majapahit_desa' || state.location === 'sengoku_bamboo';
           if (state.player.walkDistance - lastFootstepDistRef.current >= 0.92) {
             lastFootstepDistRef.current = state.player.walkDistance;
-            sfxRef.current.footstep(state.location === 'majapahit_desa');
+            sfxRef.current.footstep(muddyTerrain);
+            if (state.location === 'sengoku_bamboo') {
+              arenaRef.current?.spawnSparkBurst(state.player.x, 0.08, 0x7a664f, 5, 3.2);
+            }
           }
           if (state.bot.walkDistance - lastP2FootstepDistRef.current >= 0.92) {
             lastP2FootstepDistRef.current = state.bot.walkDistance;
-            sfxRef.current.footstep(state.location === 'majapahit_desa');
+            sfxRef.current.footstep(muddyTerrain);
+            if (state.location === 'sengoku_bamboo') {
+              arenaRef.current?.spawnSparkBurst(state.bot.x, 0.08, 0x7a664f, 5, 3.2);
+            }
+          }
+          const nowMp = performance.now();
+          if (nowMp - lastHudSyncRef.current >= 66) {
+            lastHudSyncRef.current = nowMp;
+            setHud(buildHudSnapshot(state, attackDirection, activeSlot === 2));
           }
           return;
         }
@@ -1012,20 +1121,28 @@ export default function App() {
         });
 
         sfxRef.current.tickAmbient(state.location, state.screen === 'playing', dt);
+        const muddyTerrain =
+          state.location === 'majapahit_desa' || state.location === 'sengoku_bamboo';
         if (state.player.walkDistance - lastFootstepDistRef.current >= 0.92) {
           lastFootstepDistRef.current = state.player.walkDistance;
-          sfxRef.current.footstep(state.location === 'majapahit_desa');
+          sfxRef.current.footstep(muddyTerrain);
+          if (state.location === 'sengoku_bamboo') {
+            arenaRef.current?.spawnSparkBurst(state.player.x, 0.08, 0x7a664f, 5, 3.2);
+          }
         }
 
         processCombatEvents(state.events, false);
 
         if (state.screen !== prevScreen && state.screen === 'gameover') {
-          const oppName = getLocationSpec(state.location).opponentName;
+          const oppName = isSengokuLocation(state.location)
+            ? getCharacterSpec(state.bot.character).name
+            : getLocationSpec(state.location).opponentName;
           recordCompletedMatch(state, false, oppName);
           setEndStats({
             winner: state.winner,
             botHpRemaining: state.bot.hp,
             playerHpRemaining: state.player.hp,
+            botCharacter: state.bot.character,
             stats: { ...state.stats },
           });
           setScreen('gameover');
@@ -1039,14 +1156,16 @@ export default function App() {
           Math.ceil(state.countdownTimer) !== prevCountdownCeil;
         if (hpChanged || countdownChanged || now - lastHudSyncRef.current >= 66) {
           lastHudSyncRef.current = now;
-          setHud(buildHudSnapshot(state));
+          setHud(buildHudSnapshot(state, attackDirection, false));
         }
       },
       () =>
         visionEnabledRef.current && (duelRef.current.mode === 'solo' || mpSlotRef.current === 1)
           ? visionRef.current.getSnapshot().armTarget
           : undefined,
-      loadSavedGraphicsQuality('high')
+      loadSavedGraphicsQuality('high'),
+      perspectiveRef.current,
+      () => (mpSlotRef.current === 2 ? 2 : 1)
     );
 
     arenaRef.current = handle;
@@ -1123,6 +1242,12 @@ export default function App() {
         return;
       }
 
+      if (e.code === 'KeyV' && !e.repeat && !showAudit && !showProgression) {
+        e.preventDefault();
+        togglePerspective();
+        return;
+      }
+
       if (e.code === 'Escape' || e.code === 'KeyP') {
         if (cur === 'playing' || cur === 'paused') {
           e.preventDefault();
@@ -1196,6 +1321,7 @@ export default function App() {
     startNewDuel,
     toggleMute,
     togglePause,
+    togglePerspective,
   ]);
 
   // Direct Canvas Pointer Combat Controls (Left Click = Strike, Right Click = Guard/Parry)
@@ -1244,6 +1370,8 @@ export default function App() {
           onSelectCharacter={handleSelectCharacter}
           selectedWeapon={selectedWeapon}
           onSelectWeapon={handleSelectWeapon}
+          perspective={perspective}
+          onTogglePerspective={togglePerspective}
           visionEnabled={visionEnabled}
           onToggleVision={() => setVisionEnabled((v) => !v)}
           graphicsQuality={graphicsQuality}
@@ -1279,7 +1407,10 @@ export default function App() {
         <CombatHud
           hud={hud}
           callouts={callouts}
+          screenFx={screenFx}
           muted={muted}
+          perspective={perspective}
+          onTogglePerspective={togglePerspective}
           visionEnabled={visionEnabled}
           visionStatus={visionStatus}
           videoRef={videoRef}
@@ -1294,6 +1425,36 @@ export default function App() {
           onRestart={startNewDuel}
           onRecalibrateVision={handleRecalibrateVision}
           onChangeVisionSensitivity={handleChangeVisionSensitivity}
+          onTouchMoveDir={(dir) => {
+            touchMoveDirRef.current = dir;
+          }}
+          onTouchAttack={() => {
+            sfxRef.current.unlock();
+            attackEdgeRef.current = true;
+          }}
+          onTouchHeavyAttack={() => {
+            sfxRef.current.unlock();
+            heavyAttackEdgeRef.current = true;
+          }}
+          onTouchDash={() => {
+            sfxRef.current.unlock();
+            dashEdgeRef.current = true;
+          }}
+          onTouchGuard={(held) => {
+            sfxRef.current.unlock();
+            touchGuardHeldRef.current = held;
+          }}
+          onTouchCycleDirection={() => {
+            const next: AttackDirection =
+              touchDirectionRef.current === 'mid'
+                ? 'high'
+                : touchDirectionRef.current === 'high'
+                ? 'low'
+                : 'mid';
+            touchDirectionRef.current = next;
+            const isSlot2 = duelRef.current.mode === 'multiplayer' && mpSlotRef.current === 2;
+            setHud(buildHudSnapshot(duelRef.current, next, isSlot2));
+          }}
           mpSlot={mpSlot}
           mpRoomCode={mpRoom?.code ?? null}
           mpP1Name={mpRoom?.players[1]?.name ?? 'Pemain 1'}
@@ -1310,6 +1471,7 @@ export default function App() {
           winner={endStats.winner}
           botHpRemaining={endStats.botHpRemaining}
           playerHpRemaining={endStats.playerHpRemaining}
+          botCharacter={endStats.botCharacter}
           stats={endStats.stats}
           lastMatchReward={lastMatchReward}
           onOpenProgression={() => setShowProgression(true)}
@@ -1321,6 +1483,8 @@ export default function App() {
           onSelectCharacter={handleSelectCharacter}
           selectedWeapon={selectedWeapon}
           onSelectWeapon={handleSelectWeapon}
+          perspective={perspective}
+          onTogglePerspective={togglePerspective}
           graphicsQuality={graphicsQuality}
           onSelectGraphicsQuality={handleSelectGraphicsQuality}
           onResume={togglePause}

@@ -74,6 +74,34 @@ export const WeaponIcon: React.FC<WeaponIconProps> = ({ weapon, className = 'w-5
           />
         </svg>
       );
+    case 'katana':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none">
+          <path d="M4 20l3.5-3.5M6.5 14.5l3 3" stroke="#1e293b" strokeWidth="2.3" strokeLinecap="round" />
+          <path
+            d="M8.5 15.5c3.5-3.2 6.8-6.8 11-11.8-.8 3.6-4.2 7.5-9.5 12.8z"
+            fill="#f1f5f9"
+            stroke="#475569"
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+          <circle cx="8" cy="16" r="1.4" fill="#d97706" />
+        </svg>
+      );
+    case 'yari':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none">
+          <path d="M3 21L15 9" stroke="#78350f" strokeWidth="2.4" strokeLinecap="round" />
+          <path d="M13.5 7.5l3 3" stroke="#d97706" strokeWidth="2" strokeLinecap="round" />
+          <path
+            d="M14.5 9.5L21 3l-4.5 8-2-1.5z"
+            fill="#e2e8f0"
+            stroke="#451a03"
+            strokeWidth="1.2"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
     case 'pedang':
     case 'gladius':
     default:

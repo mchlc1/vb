@@ -82,25 +82,51 @@ export class SoundFX {
     osc.stop(now + 0.25);
   }
 
-  public clash(parry = false) {
+  public clash(parry = false, swordClash = false) {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const freqs = parry ? [980, 1480, 2240] : [620, 990];
+    const freqs = swordClash
+      ? [820, 1290, 2060, 2940]
+      : parry
+      ? [980, 1480, 2240]
+      : [620, 990];
 
     freqs.forEach((f, idx) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = idx === 0 ? 'triangle' : 'sine';
       osc.frequency.setValueAtTime(this.jitter(f, 0.04), now);
-      osc.frequency.exponentialRampToValueAtTime(f * 0.72, now + (parry ? 0.34 : 0.2));
-      gain.gain.setValueAtTime(parry ? 0.24 : 0.18, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + (parry ? 0.35 : 0.21));
+      osc.frequency.exponentialRampToValueAtTime(
+        f * (swordClash ? 0.78 : 0.72),
+        now + (swordClash ? 0.42 : parry ? 0.34 : 0.2)
+      );
+      gain.gain.setValueAtTime(swordClash ? 0.22 : parry ? 0.24 : 0.18, now);
+      gain.gain.exponentialRampToValueAtTime(
+        0.001,
+        now + (swordClash ? 0.43 : parry ? 0.35 : 0.21)
+      );
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(now);
-      osc.stop(now + 0.36);
+      osc.stop(now + 0.44);
     });
+
+    if ((swordClash || parry) && this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = swordClash ? 3200 : 2400;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(swordClash ? 0.16 : 0.1, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + (swordClash ? 0.14 : 0.09));
+      src.connect(hp);
+      hp.connect(ng);
+      ng.connect(ctx.destination);
+      src.start(now);
+      src.stop(now + 0.15);
+    }
   }
 
   public hit(heavy = false) {
@@ -274,6 +300,50 @@ export class SoundFX {
     src.stop(now + 0.08);
   }
 
+  private playDuskWind(ctx: AudioContext) {
+    if (!this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(this.jitter(310, 0.15), now);
+    filter.frequency.linearRampToValueAtTime(this.jitter(520, 0.2), now + 0.55);
+    filter.frequency.linearRampToValueAtTime(260, now + 1.15);
+    filter.Q.value = 1.6;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.026, now + 0.42);
+    gain.gain.exponentialRampToValueAtTime(0.0004, now + 1.2);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + 1.25);
+  }
+
+  private playBambooCreak(ctx: AudioContext) {
+    const now = ctx.currentTime;
+    const baseFreq = this.jitter(235, 0.18);
+    [1, 1.48].forEach((mult, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(baseFreq * mult, now);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * mult * 0.84, now + 0.11);
+      gain.gain.setValueAtTime(idx === 0 ? 0.02 : 0.012, now);
+      gain.gain.exponentialRampToValueAtTime(0.0004, now + 0.12);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.13);
+    });
+  }
+
   public tickAmbient(location: LocationId, isPlaying: boolean, dt: number) {
     if (this.muted || !isPlaying || location === 'colosseum') {
       this.ambientTimer = 0.6;
@@ -293,6 +363,11 @@ export class SoundFX {
       if (Math.random() < 0.55) this.playForestBird(this.ctx);
       if (Math.random() < 0.45) this.playMarketWoodClack(this.ctx);
       if (Math.random() < 0.35) this.playDistantGamelan(this.ctx, 0.018);
+    } else if (location === 'sengoku_bamboo') {
+      // Quiet, tense dusk atmosphere: no music — only wind & swaying bamboo creaks
+      this.ambientTimer = 1.55 + Math.random() * 1.15;
+      this.playDuskWind(this.ctx);
+      if (Math.random() < 0.55) this.playBambooCreak(this.ctx);
     }
   }
 }

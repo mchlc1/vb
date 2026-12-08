@@ -3,6 +3,7 @@ import {
   getCharacterSpec,
   MAJAPAHIT_CHARACTER_LIST,
   ROME_CHARACTER_LIST,
+  SENGOKU_CHARACTER_LIST,
 } from '../game/characters';
 import { getLocationSpec } from '../game/locations';
 import {
@@ -18,6 +19,7 @@ import {
   getWeaponSpec,
   MAJAPAHIT_WEAPON_LIST,
   ROME_WEAPON_LIST,
+  SENGOKU_WEAPON_LIST,
 } from '../game/weapons';
 import { CharacterIcon } from './CharacterIcon';
 import { WeaponIcon } from './WeaponIcon';
@@ -193,10 +195,10 @@ export const ProgressionModal: React.FC<ProgressionModalProps> = ({
             {/* Character Progression */}
             <div>
               <h3 className="text-xs font-mono-num uppercase tracking-wider text-amber-300 mb-2">
-                Progresi Tokoh (Roma &amp; Majapahit)
+                Progresi Tokoh (Roma, Majapahit &amp; Sengoku)
               </h3>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {[...ROME_CHARACTER_LIST, ...MAJAPAHIT_CHARACTER_LIST].map((c) => {
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {[...ROME_CHARACTER_LIST, ...MAJAPAHIT_CHARACTER_LIST, ...SENGOKU_CHARACTER_LIST].map((c) => {
                   const entry = profile.characters[c.id];
                   const cLvl = computeLevelFromXp(entry?.xp ?? 0);
                   return (
@@ -235,7 +237,7 @@ export const ProgressionModal: React.FC<ProgressionModalProps> = ({
 
         {tab === 'weapons' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {[...ROME_WEAPON_LIST, ...MAJAPAHIT_WEAPON_LIST].map((w) => {
+            {[...ROME_WEAPON_LIST, ...MAJAPAHIT_WEAPON_LIST, ...SENGOKU_WEAPON_LIST].map((w) => {
               const entry = profile.weapons[w.id];
               const wLvl = computeLevelFromXp(entry?.xp ?? 0);
               const tierLabel = getMasteryTierLabel(wLvl.level);
@@ -251,7 +253,7 @@ export const ProgressionModal: React.FC<ProgressionModalProps> = ({
                         {w.name}
                       </span>
                       <span className="text-[10px] text-slate-400">
-                        ({w.era === 'rome' ? 'Roma' : 'Majapahit'})
+                        ({w.era === 'rome' ? 'Roma' : w.era === 'majapahit' ? 'Majapahit' : 'Sengoku'})
                       </span>
                     </div>
                     <span className="text-[10px] font-mono-num text-amber-300 font-bold shrink-0">

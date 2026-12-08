@@ -1,5 +1,5 @@
 import { getCharacterSpec, type CharacterId } from './characters.ts';
-import { isMajapahitLocation, type LocationId } from './locations.ts';
+import { isMajapahitLocation, isSengokuLocation, type LocationId } from './locations.ts';
 import {
   getWeaponSpec,
   type AttackDirection,
@@ -29,6 +29,7 @@ export type CombatEventType =
   | 'HIT_BOT'
   | 'HIT_PLAYER'
   | 'CLASH_BLOCK'
+  | 'SWORD_CLASH'
   | 'PERFECT_PARRY'
   | 'GUARD_BREAK'
   | 'FEINT'
@@ -298,20 +299,35 @@ export function createInitialDuelState(
   p2Character?: CharacterId
 ): DuelState {
   const majapahit = isMajapahitLocation(location);
+  const sengoku = isSengokuLocation(location);
+  const resolvedBotChar: CharacterId =
+    mode === 'multiplayer' && p2Character
+      ? p2Character
+      : sengoku
+      ? playerCharacter === 'samurai_guardian'
+        ? 'samurai_ronin'
+        : 'samurai_guardian'
+      : majapahit
+      ? 'jawa_prajurit'
+      : 'murmillo';
   const resolvedBotWeapon: WeaponId =
     mode === 'multiplayer'
       ? botWeapon
-      : majapahit && (botWeapon === 'gladius' || botWeapon === 'sica' || botWeapon === 'trident' || botWeapon === 'hasta')
+      : sengoku
+      ? resolvedBotChar === 'samurai_ronin'
+        ? 'katana'
+        : 'yari'
+      : majapahit &&
+        (botWeapon === 'gladius' ||
+          botWeapon === 'sica' ||
+          botWeapon === 'trident' ||
+          botWeapon === 'hasta' ||
+          botWeapon === 'katana' ||
+          botWeapon === 'yari')
       ? location === 'majapahit_desa'
         ? 'golok'
         : 'pedang'
       : botWeapon;
-  const resolvedBotChar: CharacterId =
-    mode === 'multiplayer' && p2Character
-      ? p2Character
-      : majapahit
-      ? 'jawa_prajurit'
-      : 'murmillo';
   const diffSpec = getDifficultySpec(difficulty);
 
   return {
@@ -388,6 +404,11 @@ export function setPlayerCharacter(
   if (equipDefaultWeapon) {
     state.player.weapon = spec.defaultWeapon;
   }
+  if (state.screen === 'title' && isSengokuLocation(state.location) && state.mode === 'solo') {
+    const rivalChar: CharacterId = character === 'samurai_guardian' ? 'samurai_ronin' : 'samurai_guardian';
+    state.bot.character = rivalChar;
+    state.bot.weapon = rivalChar === 'samurai_ronin' ? 'katana' : 'yari';
+  }
   return true;
 }
 
@@ -395,13 +416,26 @@ export function setPlayerLocation(
   state: DuelState,
   nextLocation: LocationId
 ): { changedEra: boolean; character: CharacterId; weapon: WeaponId } {
-  const prevMajapahit = isMajapahitLocation(state.location);
-  const nextMajapahit = isMajapahitLocation(nextLocation);
-  const changedEra = prevMajapahit !== nextMajapahit;
+  const prevEra = isSengokuLocation(state.location)
+    ? 'sengoku'
+    : isMajapahitLocation(state.location)
+    ? 'majapahit'
+    : 'rome';
+  const nextEra = isSengokuLocation(nextLocation)
+    ? 'sengoku'
+    : isMajapahitLocation(nextLocation)
+    ? 'majapahit'
+    : 'rome';
+  const changedEra = prevEra !== nextEra;
   state.location = nextLocation;
 
   if (changedEra) {
-    const defaultChar: CharacterId = nextMajapahit ? 'jawa_pengembara' : 'murmillo';
+    const defaultChar: CharacterId =
+      nextEra === 'sengoku'
+        ? 'samurai_ronin'
+        : nextEra === 'majapahit'
+        ? 'jawa_pengembara'
+        : 'murmillo';
     const spec = getCharacterSpec(defaultChar);
     state.player.character = defaultChar;
     state.player.maxHp = spec.maxHp;
@@ -413,13 +447,21 @@ export function setPlayerLocation(
       state.player.hp = Math.min(state.player.hp, spec.maxHp);
       state.player.ghostHp = Math.min(state.player.ghostHp, spec.maxHp);
     }
-    state.bot.character = nextMajapahit ? 'jawa_prajurit' : 'murmillo';
-    state.bot.weapon = nextMajapahit
-      ? nextLocation === 'majapahit_desa'
-        ? 'golok'
-        : 'pedang'
-      : 'gladius';
-  } else if (nextMajapahit) {
+    state.bot.character =
+      nextEra === 'sengoku'
+        ? 'samurai_guardian'
+        : nextEra === 'majapahit'
+        ? 'jawa_prajurit'
+        : 'murmillo';
+    state.bot.weapon =
+      nextEra === 'sengoku'
+        ? 'yari'
+        : nextEra === 'majapahit'
+        ? nextLocation === 'majapahit_desa'
+          ? 'golok'
+          : 'pedang'
+        : 'gladius';
+  } else if (nextEra === 'majapahit') {
     state.bot.weapon = nextLocation === 'majapahit_desa' ? 'golok' : 'pedang';
   }
 
@@ -650,16 +692,18 @@ function resolveStrikeImpact(
     }
 
     // Standard Block (Heavy & misdirected swings drain heavy stamina and can shatter guard!)
+    const attackerChar = attacker.isHuman ? getCharacterSpec(attacker.character) : null;
+    const extraGuardDrain = attackerChar?.heavyGuardDrainBonus ?? 0;
     const isHeavy = attacker.attackKind === 'heavy';
     const mismatchMult = oppositeDirection ? 1.85 : matchedDirection ? 0.9 : 1.0;
     const chipDamage = Math.max(
       1,
       Math.round((isHeavy ? 6 : 3) * mismatchMult * (defenderChar?.blockDamageScale ?? 1))
     );
-    const baseBlockDrain = isMajapahitLocation(state.location) ? 20 : 16;
+    const baseBlockDrain = isMajapahitLocation(state.location) ? 20 : isSengokuLocation(state.location) ? 21 : 16;
     const blockStaminaCost = isHeavy
-      ? Math.round(weaponSpec.moveset.guardBreakDrain * (oppositeDirection ? 1.25 : 1.0))
-      : Math.round(baseBlockDrain * (oppositeDirection ? 1.35 : 1.0));
+      ? Math.round((weaponSpec.moveset.guardBreakDrain + extraGuardDrain) * (oppositeDirection ? 1.25 : 1.0))
+      : Math.round((baseBlockDrain + Math.round(extraGuardDrain * 0.4)) * (oppositeDirection ? 1.35 : 1.0));
 
     defender.hp = Math.max(0, defender.hp - chipDamage);
     defender.stamina = Math.max(0, defender.stamina - blockStaminaCost);
@@ -683,7 +727,7 @@ function resolveStrikeImpact(
       state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.64);
       state.events.push({
         type: 'GUARD_BREAK',
-        label: 'PERISAI PECAH!',
+        label: isSengokuLocation(state.location) ? 'PERTAHANAN JEBOL!' : 'PERISAI PECAH!',
         damage: chipDamage,
         x: contactX,
         y: contactY,
@@ -708,7 +752,9 @@ function resolveStrikeImpact(
   }
 
   // Clean Hit!
-  const stunnedBonus = defender.phase === 'STUNNED' ? 1.5 : 1.0;
+  const attackerChar = attacker.isHuman ? getCharacterSpec(attacker.character) : null;
+  const stunnedBonus =
+    defender.phase === 'STUNNED' ? (attackerChar?.counterDamageMult ?? 1.5) : 1.0;
   const isHeavy = attacker.attackKind === 'heavy';
   const comboBonus =
     attacker.comboStep === 2 && !isHeavy ? weaponSpec.moveset.comboFinisherMult : 1.0;
@@ -792,6 +838,8 @@ function updateBotAi(state: DuelState, dt: number) {
   const diff = getDifficultySpec(state.difficulty);
   const botWeapon = getWeaponSpec(bot.weapon);
   const botStrikeRange = Math.max(STRIKE_RANGE, botWeapon.strikeRange);
+  const isRoninBot = bot.character === 'samurai_ronin';
+  const isGuardianBot = bot.character === 'samurai_guardian';
   const playerReach =
     getWeaponSpec(player.weapon).strikeRange + getCharacterSpec(player.character).rangeBonus;
   const dist = Math.abs(bot.x - player.x);
@@ -881,16 +929,17 @@ function updateBotAi(state: DuelState, dt: number) {
       (player.phase === 'WINDUP' || player.phase === 'ACTIVE') &&
       dist <= playerReach + 0.35
     ) {
-      // Tactical defense: timed parry, block, or evasive back-dash
+      // Tactical defense: timed parry (Ronin prioritizes parry), block, or evasive back-dash
       const defenseRoll = Math.random();
-      if (bot.stamina >= 18 && defenseRoll < diff.botGuardChance) {
+      const effectiveGuardChance = isRoninBot ? Math.min(0.92, diff.botGuardChance + 0.16) : diff.botGuardChance;
+      const effectiveParryChance = isRoninBot ? Math.max(0.45, diff.botParryChance + 0.24) : diff.botParryChance;
+      if (bot.stamina >= 18 && defenseRoll < effectiveGuardChance) {
         botAi.policy = 'COUNTER';
         bot.isGuarding = true;
         bot.guardDirection =
-          diff.id === 'brutal' || Math.random() < 0.6 ? player.attackDirection : 'mid';
-        // Harder difficulties can time a fresh shield parry instead of late block
+          diff.id === 'brutal' || isRoninBot || Math.random() < 0.6 ? player.attackDirection : 'mid';
         bot.guardTimer =
-          Math.random() < diff.botParryChance ? 0 : PERFECT_PARRY_WINDOW * 0.72 + 0.03;
+          Math.random() < effectiveParryChance ? 0 : PERFECT_PARRY_WINDOW * 0.72 + 0.03;
         botAi.decisionTimer = 0.46 * diff.botDecisionMult;
       } else if (
         bot.dashCooldown <= 0 &&
@@ -928,10 +977,14 @@ function updateBotAi(state: DuelState, dt: number) {
       }
     } else if (dist <= botStrikeRange - 0.1) {
       const roll = Math.random();
-      const punishBias = playerVulnerable ? 0.84 : 0.62;
+      const punishBias = playerVulnerable ? 0.86 : isGuardianBot ? 0.74 : isRoninBot ? 0.5 : 0.62;
       if (roll < punishBias) {
         botAi.policy = 'RUSHER';
-        const useHeavy = diff.id !== 'normal' && player.isGuarding && bot.stamina >= 32 && Math.random() < 0.45;
+        const useHeavy =
+          (diff.id !== 'normal' || isGuardianBot) &&
+          bot.stamina >= 30 &&
+          (player.isGuarding || isGuardianBot) &&
+          Math.random() < (isGuardianBot ? 0.55 : 0.45);
         const windup = BOT_WINDUP_DURATION * diff.botWindupMult * (useHeavy ? 1.28 : 1.0);
         if (
           startAttack(
@@ -953,7 +1006,7 @@ function updateBotAi(state: DuelState, dt: number) {
           });
         }
         botAi.decisionTimer = 0.72 * diff.botDecisionMult;
-      } else if (roll < punishBias + 0.22) {
+      } else if (roll < punishBias + (isRoninBot ? 0.34 : 0.22)) {
         botAi.policy = 'COUNTER';
         bot.isGuarding = true;
         bot.guardDirection = 'mid';
@@ -984,7 +1037,7 @@ function updateBotAi(state: DuelState, dt: number) {
 
   // Policy locomotion when idle
   if (bot.phase === 'IDLE' && !bot.isGuarding) {
-    if (botAi.policy === 'RUSHER' && dist > 1.75) {
+    if (botAi.policy === 'RUSHER' && dist > (isGuardianBot ? 2.15 : 1.75)) {
       bot.vx += (-diff.botMoveSpeed - bot.vx) * (1 - Math.exp(-11 * dt));
     } else if (botAi.policy === 'FEINT' && dist < 2.85 && !botAi.lungeActive) {
       bot.vx += (2.8 - bot.vx) * (1 - Math.exp(-8 * dt));
@@ -1229,7 +1282,11 @@ export function stepDuelSimulation(
   player.feintCooldown = Math.max(0, player.feintCooldown - dt);
   bot.feintCooldown = Math.max(0, bot.feintCooldown - dt);
 
-  const staminaEraMult = isMajapahitLocation(state.location) ? 0.88 : 1.0;
+  const staminaEraMult = isMajapahitLocation(state.location)
+    ? 0.88
+    : isSengokuLocation(state.location)
+    ? 0.92
+    : 1.0;
 
   // Player 1 (Left Side, facing +1)
   applyHumanFighterInputs(state, player, bot, inputs, dt, 1, staminaEraMult);
@@ -1302,13 +1359,59 @@ export function stepDuelSimulation(
     }
   );
 
+  // Resolve Simultaneous Sword-to-Sword Clash (Adu Pedang) before single-sided hit resolution!
+  const p1StrikeRange = playerWeapon.strikeRange + playerChar.rangeBonus;
+  const p2StrikeRange = isPvp
+    ? p2Weapon.strikeRange + getCharacterSpec(bot.character).rangeBonus
+    : Math.max(STRIKE_RANGE, p2Weapon.strikeRange);
+  const fighterDist = Math.abs(player.x - bot.x);
+  if (
+    player.phase === 'ACTIVE' &&
+    bot.phase === 'ACTIVE' &&
+    !player.hasRegisteredHit &&
+    !bot.hasRegisteredHit &&
+    getPhaseProgress(player) >= 0.14 &&
+    getPhaseProgress(bot) >= 0.14 &&
+    fighterDist <= Math.max(p1StrikeRange, p2StrikeRange) + 0.12
+  ) {
+    player.hasRegisteredHit = true;
+    bot.hasRegisteredHit = true;
+    player.phase = 'RECOVERY';
+    player.phaseTimer = 0;
+    player.phaseDuration = 0.22;
+    bot.phase = 'RECOVERY';
+    bot.phaseTimer = 0;
+    bot.phaseDuration = 0.22;
+    player.stamina = Math.max(0, player.stamina - 6);
+    bot.stamina = Math.max(0, bot.stamina - 6);
+    player.vx = -6.2;
+    bot.vx = 6.2;
+    player.hitFlashTimer = 0.07;
+    bot.hitFlashTimer = 0.07;
+    state.hitstopTimer = 0.078;
+    state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.64);
+    state.events.push({
+      type: 'SWORD_CLASH',
+      label: 'ADU PEDANG!',
+      x: (player.x + bot.x) * 0.5,
+      y:
+        player.attackDirection === 'high' || bot.attackDirection === 'high'
+          ? 1.72
+          : player.attackDirection === 'low' || bot.attackDirection === 'low'
+          ? 1.04
+          : 1.44,
+      heavy: true,
+      direction: player.attackDirection,
+    });
+  }
+
   // Resolve Hitboxes strictly inside ACTIVE phase peak!
   resolveStrikeImpact(
     state,
     player,
     bot,
     Math.round(playerWeapon.damage * playerChar.damageMult),
-    playerWeapon.strikeRange + playerChar.rangeBonus
+    p1StrikeRange
   );
 
   if (isPvp) {
@@ -1318,11 +1421,10 @@ export function stepDuelSimulation(
       bot,
       player,
       Math.round(p2Weapon.damage * p2Char.damageMult),
-      p2Weapon.strikeRange + p2Char.rangeBonus
+      p2StrikeRange
     );
   } else {
-    const botStrikeRange = Math.max(STRIKE_RANGE, p2Weapon.strikeRange);
-    resolveStrikeImpact(state, bot, player, diffSpec.botDamage, botStrikeRange);
+    resolveStrikeImpact(state, bot, player, diffSpec.botDamage, p2StrikeRange);
   }
 
   // Integrate Positions & Enforce Arena Bounds + Minimum Duelist Spacing

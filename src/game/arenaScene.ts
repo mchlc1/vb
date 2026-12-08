@@ -1,10 +1,16 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { createFirstPersonViewmodel } from './firstPersonView';
 import { createGladiatorRig, type FighterRig } from './fighterRig';
 import { getLocationSpec, type LocationId } from './locations';
 import { buildMajapahitWorlds } from './majapahitWorld';
 import { createProceduralTextures } from './materials';
 import { buildRomanColosseumPopulation } from './romanProps';
+import { buildSengokuWorld } from './sengokuWorld';
 import { type DuelState } from './combatEngine';
 import { type ArmTrackingTarget } from './visionMath';
 import {
@@ -15,8 +21,11 @@ import {
   type RenderMetricsSnapshot,
 } from './renderConfig';
 
+type SparkKind = 'fire' | 'ember' | 'dust';
+
 interface SparkParticle {
   active: boolean;
+  kind: SparkKind;
   x: number;
   y: number;
   z: number;
@@ -48,10 +57,14 @@ interface DustMote {
   scale: number;
 }
 
+export type CameraPerspective = 'fpp' | 'tpp';
+
 export interface ArenaSceneHandle {
   spawnSparkBurst: (x: number, y: number, colorHex: number, count: number, speed?: number) => void;
+  spawnFireClash: (x: number, y: number, intensity?: number) => void;
   spawnShockwave: (x: number, y: number, colorHex: number) => void;
   setQuality: (quality: GraphicsQualityId) => void;
+  setPerspective: (perspective: CameraPerspective) => void;
   getRenderMetrics: () => RenderMetricsSnapshot;
   dispose: () => void;
 }
@@ -65,6 +78,13 @@ const _portalWorldMat = new THREE.Matrix4();
 const _portalPos = new THREE.Vector3();
 const _portalQuat = new THREE.Quaternion();
 const _portalScale = new THREE.Vector3(1, 1, 1);
+const _upVec = new THREE.Vector3(0, 1, 0);
+const _velDir = new THREE.Vector3();
+const _sparkQuat = new THREE.Quaternion();
+const _fireWhite = new THREE.Color(0xfffbeb);
+const _fireGold = new THREE.Color(0xfbbf24);
+const _fireOrange = new THREE.Color(0xf97316);
+const _fireRed = new THREE.Color(0xdc2626);
 
 function detectSoftwareGl(): boolean {
   try {
@@ -86,15 +106,19 @@ export function mountArenaScene(
   getState: () => DuelState,
   onStep: (dt: number, rawDt: number) => void,
   getArmOverride?: () => ArmTrackingTarget | undefined,
-  initialQuality: GraphicsQualityId = 'high'
+  initialQuality: GraphicsQualityId = 'high',
+  initialPerspective: CameraPerspective = 'fpp',
+  getLocalSlot: () => 1 | 2 = () => 1
 ): ArenaSceneHandle {
   const isSoftwareGl = detectSoftwareGl();
   let activeQuality: GraphicsQualityId = initialQuality;
   let activeQualitySpec = getGraphicsQualitySpec(initialQuality);
   let effectiveShadows = !isSoftwareGl && activeQualitySpec.shadowsEnabled;
+  let activePerspective: CameraPerspective = initialPerspective;
 
   const renderer = new THREE.WebGLRenderer({
     antialias: !isSoftwareGl,
+    preserveDrawingBuffer: isSoftwareGl,
     powerPreference: 'high-performance',
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -121,10 +145,11 @@ export function mountArenaScene(
   const camera = new THREE.PerspectiveCamera(
     48,
     (container.clientWidth || window.innerWidth) / (container.clientHeight || window.innerHeight),
-    0.1,
+    0.08,
     180
   );
   camera.position.set(-1.5, 4.1, 11.2);
+  scene.add(camera);
 
   // Studio IBL Environment (kept low so shadow sides stay deep and dramatic)
   const pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -173,6 +198,12 @@ export function mountArenaScene(
   const portalGlowRight = new THREE.PointLight(0xff8c32, 3.0, 8, 1.8);
   portalGlowRight.position.set(6.5, 1.9, -9.5);
   scene.add(portalGlowRight);
+
+  // Transient incandescent point flash for blade clashes & parries
+  const clashFlashLight = new THREE.PointLight(0xffa438, 0, 9.5, 1.5);
+  clashFlashLight.position.set(0, 1.4, 0.25);
+  scene.add(clashFlashLight);
+  let clashFlashIntensity = 0;
 
   // Procedural Historical Roman Textures
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
@@ -667,7 +698,10 @@ export function mountArenaScene(
   // 6b. Build 14th-15th Century Majapahit Java Worlds (Kotaraja & Desa Sawah)
   const majapahitWorlds = buildMajapahitWorlds(scene, textures, sunShadowDir, effectiveShadows);
 
-  // 7. Arena Duelists / Javanese Warriors
+  // 6c. Build 15th-16th Century Sengoku Japan Bamboo Forest World
+  const sengokuWorld = buildSengokuWorld(scene, textures, effectiveShadows);
+
+  // 7. Arena Duelists & First-Person Viewmodel
   const playerRig: FighterRig = createGladiatorRig(
     0x1e3a8a,
     0x2563eb,
@@ -695,6 +729,13 @@ export function mountArenaScene(
   scene.add(playerRig.root);
   scene.add(botRig.root);
 
+  const fpView = createFirstPersonViewmodel(
+    textures.armorWeaveBump,
+    textures.scutumMap,
+    textures.tamengMap
+  );
+  camera.add(fpView.root);
+
   // 8. Golden Afternoon Floating Dust Motes (pooled up to 80 motes scaled by quality, zero GC)
   const DUST_COUNT = 80;
   const dustMotes: DustMote[] = Array.from({ length: DUST_COUNT }, (_, i) => ({
@@ -720,10 +761,11 @@ export function mountArenaScene(
   dustMesh.count = activeQualitySpec.dustCount;
   scene.add(dustMesh);
 
-  // 9. Pooled Blade Clash Spark Ring Buffer (64 instances, zero GC)
-  const MAX_SPARKS = 64;
+  // 9. Pooled Blade Clash Fire Spark & Ember Ring Buffer (128 instances, zero GC)
+  const MAX_SPARKS = 128;
   const sparks: SparkParticle[] = Array.from({ length: MAX_SPARKS }, () => ({
     active: false,
+    kind: 'dust',
     x: 0,
     y: 0,
     z: 0,
@@ -737,13 +779,13 @@ export function mountArenaScene(
   }));
   let sparkCursor = 0;
 
-  const sparkGeo = trackG(new THREE.OctahedronGeometry(0.08, 0));
+  const sparkGeo = trackG(new THREE.OctahedronGeometry(0.055, 0));
   const sparkMat = trackM(
     new THREE.MeshBasicMaterial({
       color: 0xffffff,
       blending: THREE.AdditiveBlending,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.96,
       depthWrite: false,
     })
   );
@@ -801,6 +843,7 @@ export function mountArenaScene(
       const phi = (Math.random() - 0.35) * Math.PI;
       const spd = speed * (0.45 + Math.random() * 0.75);
       p.active = true;
+      p.kind = 'dust';
       p.x = x;
       p.y = y;
       p.z = (Math.random() - 0.5) * 0.35;
@@ -809,7 +852,7 @@ export function mountArenaScene(
       p.vz = Math.sin(theta) * Math.cos(phi) * spd;
       p.maxLife = 0.22 + Math.random() * 0.2;
       p.life = p.maxLife;
-      p.scale = 0.65 + Math.random() * 0.9;
+      p.scale = 0.75 + Math.random() * 0.9;
       p.color.setHex(colorHex);
       sparkMesh.setColorAt(idx, p.color);
     }
@@ -821,14 +864,83 @@ export function mountArenaScene(
     item.active = true;
     item.x = x;
     item.y = y;
-    item.duration = 0.2;
+    item.duration = 0.22;
     item.life = item.duration;
     item.color.setHex(colorHex);
     shockwaveInst.setColorAt(index, item.color);
     if (shockwaveInst.instanceColor) shockwaveInst.instanceColor.needsUpdate = true;
   };
 
+  const spawnFireClash = (x: number, y: number, intensity = 1) => {
+    const clamped = Math.max(0.5, Math.min(1.6, intensity));
+    clashFlashLight.position.set(x, y, 0.25);
+    clashFlashIntensity = Math.min(26, 15 * clamped);
+
+    const fireCount = Math.round(28 * clamped);
+    for (let i = 0; i < fireCount; i++) {
+      const idx = sparkCursor;
+      const p = sparks[idx];
+      sparkCursor = (sparkCursor + 1) % MAX_SPARKS;
+      const theta = Math.random() * Math.PI * 2;
+      const elev = (Math.random() - 0.2) * Math.PI * 0.85;
+      const spd = (6.2 + Math.random() * 7.2) * clamped;
+      p.active = true;
+      p.kind = 'fire';
+      p.x = x + (Math.random() - 0.5) * 0.1;
+      p.y = y + (Math.random() - 0.5) * 0.1;
+      p.z = (Math.random() - 0.5) * 0.28;
+      p.vx = Math.cos(theta) * Math.cos(elev) * spd;
+      p.vy = Math.sin(elev) * spd + 2.4;
+      p.vz = Math.sin(theta) * Math.cos(elev) * spd;
+      p.maxLife = 0.28 + Math.random() * 0.28;
+      p.life = p.maxLife;
+      p.scale = (0.85 + Math.random() * 0.95) * clamped;
+      p.color.copy(_fireWhite);
+      sparkMesh.setColorAt(idx, p.color);
+    }
+
+    const emberCount = Math.round(10 * clamped);
+    for (let i = 0; i < emberCount; i++) {
+      const idx = sparkCursor;
+      const p = sparks[idx];
+      sparkCursor = (sparkCursor + 1) % MAX_SPARKS;
+      const angle = Math.random() * Math.PI * 2;
+      const spd = 1.4 + Math.random() * 2.5;
+      p.active = true;
+      p.kind = 'ember';
+      p.x = x + (Math.random() - 0.5) * 0.22;
+      p.y = y + (Math.random() - 0.5) * 0.18;
+      p.z = (Math.random() - 0.5) * 0.35;
+      p.vx = Math.cos(angle) * spd;
+      p.vy = 1.1 + Math.random() * 2.1;
+      p.vz = Math.sin(angle) * spd;
+      p.maxLife = 0.55 + Math.random() * 0.42;
+      p.life = p.maxLife;
+      p.scale = 0.65 + Math.random() * 0.65;
+      p.color.copy(_fireGold);
+      sparkMesh.setColorAt(idx, p.color);
+    }
+
+    if (sparkMesh.instanceColor) sparkMesh.instanceColor.needsUpdate = true;
+    if (clamped >= 0.9) {
+      spawnShockwave(x, y, 0xfbbf24);
+    }
+  };
+
+  let composer: EffectComposer | null = null;
+  let bloomPass: UnrealBloomPass | null = null;
   if (!isSoftwareGl) {
+    const initW = container.clientWidth || window.innerWidth;
+    const initH = container.clientHeight || window.innerHeight;
+    composer = new EffectComposer(renderer);
+    composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, activeQualitySpec.maxPixelRatio));
+    composer.setSize(initW, initH);
+    const renderPass = new RenderPass(scene, camera);
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.34, 0.36, 0.88);
+    const outputPass = new OutputPass();
+    composer.addPass(renderPass);
+    composer.addPass(bloomPass);
+    composer.addPass(outputPass);
     renderer.compile(scene, camera);
   }
 
@@ -838,6 +950,13 @@ export function mountArenaScene(
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h);
+    if (composer) {
+      composer.setPixelRatio(
+        isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, activeQualitySpec.maxPixelRatio)
+      );
+      composer.setSize(w, h);
+    }
+    bloomPass?.resolution.set(w, h);
   };
   window.addEventListener('resize', handleResize);
 
@@ -847,6 +966,8 @@ export function mountArenaScene(
   renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
 
   const fpsMonitor = new FpsMonitor(60);
+  const smoothedLookTarget = new THREE.Vector3(-1.6, 2.05, -2.2);
+  let fpCameraRoll = 0;
   let frameId = 0;
   let disposed = false;
   let lastTickMs = performance.now();
@@ -863,10 +984,14 @@ export function mountArenaScene(
 
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
-    renderer.setPixelRatio(
-      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, spec.maxPixelRatio)
-    );
+    const pxRatio = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, spec.maxPixelRatio);
+    renderer.setPixelRatio(pxRatio);
     renderer.setSize(w, h);
+    if (composer) {
+      composer.setPixelRatio(pxRatio);
+      composer.setSize(w, h);
+    }
+    bloomPass?.resolution.set(w, h);
     renderer.shadowMap.enabled = effectiveShadows;
     renderer.shadowMap.needsUpdate = true;
 
@@ -889,12 +1014,17 @@ export function mountArenaScene(
     }
     population.setShadowsEnabled(effectiveShadows);
     majapahitWorlds.setShadowsEnabled(effectiveShadows);
+    sengokuWorld.setShadowsEnabled(effectiveShadows);
     playerRig.setShadowsEnabled(effectiveShadows);
     botRig.setShadowsEnabled(effectiveShadows);
 
     dustMesh.count = spec.dustCount;
     textures.setAnisotropy(spec.anisotropyCap);
     lastAmbientUpdateElapsed = -10;
+  };
+
+  const setPerspective = (perspective: CameraPerspective) => {
+    activePerspective = perspective;
   };
 
   function afterDraw(cb: () => void) {
@@ -938,8 +1068,17 @@ export function mountArenaScene(
     }
     dustMesh.instanceMatrix.needsUpdate = true;
 
-    // Update burst sparks
+    // Decay clash point flash exponentially
+    if (clashFlashIntensity > 0.02) {
+      clashFlashIntensity *= Math.exp(-16 * dt);
+      clashFlashLight.intensity = clashFlashIntensity > 0.04 ? clashFlashIntensity : 0;
+    } else if (clashFlashLight.intensity !== 0) {
+      clashFlashLight.intensity = 0;
+    }
+
+    // Update burst sparks & buoyant fire embers
     let anyChanged = false;
+    let colorsChanged = false;
     for (let i = 0; i < MAX_SPARKS; i++) {
       const p = sparks[i];
       if (!p.active) continue;
@@ -948,25 +1087,87 @@ export function mountArenaScene(
       if (p.life <= 0) {
         p.active = false;
         _dummyObj.position.set(0, -100, 0);
+        _dummyObj.rotation.set(0, 0, 0);
         _dummyObj.scale.set(0, 0, 0);
         _dummyObj.updateMatrix();
         sparkMesh.setMatrixAt(i, _dummyObj.matrix);
         continue;
       }
-      p.vy -= 14 * dt;
-      p.x += p.vx * dt;
-      p.y = Math.max(0.04, p.y + p.vy * dt);
-      p.z += p.vz * dt;
-      const ratio = p.life / p.maxLife;
-      const s = p.scale * ratio;
-      _dummyObj.position.set(p.x, p.y, p.z);
-      _dummyObj.rotation.set(p.life * 10, p.life * 14, 0);
-      _dummyObj.scale.set(s, s * 1.8, s);
+
+      const ratio = Math.max(0, p.life / p.maxLife);
+      const s = p.scale * (0.25 + ratio * 0.75);
+
+      if (p.kind === 'fire') {
+        const drag = Math.exp(-2.1 * dt);
+        p.vx *= drag;
+        p.vz *= drag;
+        p.vy = p.vy * drag - 14.5 * dt;
+        p.x += p.vx * dt;
+        p.z += p.vz * dt;
+        const nextY = p.y + p.vy * dt;
+        if (nextY <= 0.04) {
+          p.y = 0.04;
+          p.vy = Math.abs(p.vy) * 0.44;
+          p.vx *= 0.72;
+          p.vz *= 0.72;
+        } else {
+          p.y = nextY;
+        }
+
+        // Cool temperature white-yellow -> gold -> orange -> ember red
+        if (ratio > 0.7) {
+          p.color.copy(_fireGold).lerp(_fireWhite, (ratio - 0.7) / 0.3);
+        } else if (ratio > 0.35) {
+          p.color.copy(_fireOrange).lerp(_fireGold, (ratio - 0.35) / 0.35);
+        } else {
+          p.color.copy(_fireRed).lerp(_fireOrange, ratio / 0.35);
+        }
+        sparkMesh.setColorAt(i, p.color);
+        colorsChanged = true;
+
+        _dummyObj.position.set(p.x, p.y, p.z);
+        _velDir.set(p.vx, p.vy, p.vz);
+        const spd = _velDir.length();
+        if (spd > 0.05) {
+          _velDir.divideScalar(spd);
+          _sparkQuat.setFromUnitVectors(_upVec, _velDir);
+          _dummyObj.quaternion.copy(_sparkQuat);
+        }
+        const streak = 1.7 + Math.min(5.2, spd * 0.42);
+        _dummyObj.scale.set(s * 0.72, s * streak, s * 0.72);
+      } else if (p.kind === 'ember') {
+        p.vy += 2.3 * dt;
+        p.vx += Math.sin(elapsed * 9.5 + i) * 1.8 * dt;
+        p.vz += Math.cos(elapsed * 8.2 + i) * 1.4 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+
+        p.color.copy(_fireRed).lerp(_fireOrange, Math.min(1, ratio * 1.25));
+        sparkMesh.setColorAt(i, p.color);
+        colorsChanged = true;
+
+        _dummyObj.position.set(p.x, p.y, p.z);
+        _dummyObj.rotation.set(elapsed * 3 + i, elapsed * 2, 0);
+        _dummyObj.scale.setScalar(s * 1.15);
+      } else {
+        p.vy -= 14 * dt;
+        p.x += p.vx * dt;
+        p.y = Math.max(0.04, p.y + p.vy * dt);
+        p.z += p.vz * dt;
+        _dummyObj.position.set(p.x, p.y, p.z);
+        _dummyObj.rotation.set(p.life * 10, p.life * 14, 0);
+        _dummyObj.scale.set(s, s * 1.8, s);
+      }
+
       _dummyObj.updateMatrix();
       sparkMesh.setMatrixAt(i, _dummyObj.matrix);
     }
     if (anyChanged) {
       sparkMesh.instanceMatrix.needsUpdate = true;
+    }
+    if (colorsChanged && sparkMesh.instanceColor) {
+      sparkMesh.instanceColor.needsUpdate = true;
     }
 
     // Update pooled clash shockwaves in 1 batched InstancedMesh
@@ -987,8 +1188,8 @@ export function mountArenaScene(
       }
       const prog = 1 - Math.max(0, sw.life / sw.duration);
       const scale = (0.55 + prog * 2.45) * (1 - prog * 0.12);
-      _dummyObj.position.set(sw.x, sw.y, 0.25);
-      _dummyObj.rotation.set(0, 0, 0);
+      _dummyObj.position.set(sw.x, sw.y, activePerspective === 'fpp' && getState().screen !== 'title' ? 0 : 0.25);
+      _dummyObj.rotation.set(0, activePerspective === 'fpp' && getState().screen !== 'title' ? Math.PI / 2 : 0, 0);
       _dummyObj.scale.setScalar(scale);
       _dummyObj.updateMatrix();
       shockwaveInst.setMatrixAt(i, _dummyObj.matrix);
@@ -1007,6 +1208,7 @@ export function mountArenaScene(
     romanGroup.visible = locId === 'colosseum';
     majapahitWorlds.kotarajaGroup.visible = locId === 'majapahit_kotaraja';
     majapahitWorlds.desaGroup.visible = locId === 'majapahit_desa';
+    sengokuWorld.bambooGroup.visible = locId === 'sengoku_bamboo';
 
     portalGlowLeft.visible = locId === 'colosseum';
     portalGlowRight.visible = locId === 'colosseum';
@@ -1022,7 +1224,13 @@ export function mountArenaScene(
     hemiLight.color.setHex(spec.hemiSkyHex);
     hemiLight.groundColor.setHex(spec.hemiGroundHex);
     hemiLight.intensity = spec.hemiIntensity;
-    dustMat.color.setHex(locId === 'majapahit_desa' ? 0xdde5b6 : 0xffe4b5);
+    dustMat.color.setHex(
+      locId === 'sengoku_bamboo'
+        ? 0xffd5aa
+        : locId === 'majapahit_desa'
+        ? 0xdde5b6
+        : 0xffe4b5
+    );
     lastAmbientUpdateElapsed = -10;
   };
 
@@ -1051,6 +1259,8 @@ export function mountArenaScene(
       lastAmbientUpdateElapsed = elapsed;
       if (state.location === 'colosseum') {
         population.update(elapsed);
+      } else if (state.location === 'sengoku_bamboo') {
+        sengokuWorld.update(elapsed);
       } else {
         majapahitWorlds.update(elapsed, state.location);
       }
@@ -1060,39 +1270,138 @@ export function mountArenaScene(
     updateVfx(dt, elapsed);
 
     const midX = (state.player.x + state.bot.x) * 0.5;
+    const dist = Math.abs(state.bot.x - state.player.x);
+    const localSlot = state.mode === 'multiplayer' ? getLocalSlot() : 1;
+    const useFpp = state.screen !== 'title' && activePerspective === 'fpp';
 
-    // Camera choreography: Wide-angle 80 AD Colosseum establishing shot on Title vs Dynamic Duel Framing
-    if (state.screen === 'title') {
-      const orbitAngle = 0.25 + Math.sin(elapsed * 0.2) * 0.22;
-      _camGoal.set(
-        -1.75 + Math.sin(orbitAngle) * 10.6,
-        3.95 + Math.sin(elapsed * 0.45) * 0.16,
-        Math.cos(orbitAngle) * 10.6
-      );
-      camera.position.lerp(_camGoal, 1 - Math.exp(-4 * dt));
-      _camTarget.set(-1.6, 2.05, -2.2);
-      camera.lookAt(_camTarget);
-    } else {
-      const dist = Math.abs(state.bot.x - state.player.x);
-      const zoomZ = THREE.MathUtils.clamp(6.8 + dist * 0.72, 7.6, 11.4);
+    if (useFpp) {
+      const localFighter = localSlot === 2 ? state.bot : state.player;
+      const remoteFighter = localSlot === 2 ? state.player : state.bot;
+      const facingSign = localSlot === 2 ? -1 : 1;
 
-      _camGoal.set(midX * 0.72, 3.05 + (zoomZ - 7.6) * 0.16, zoomZ);
-      camera.position.x = THREE.MathUtils.damp(camera.position.x, _camGoal.x, 8, dt);
-      camera.position.y = THREE.MathUtils.damp(camera.position.y, _camGoal.y, 8, dt);
-      camera.position.z = THREE.MathUtils.damp(camera.position.z, _camGoal.z, 8, dt);
+      playerRig.setFirstPersonHidden(localSlot === 1);
+      botRig.setFirstPersonHidden(localSlot === 2);
+      fpView.update(localFighter, dt, elapsed, true, armOverride);
 
-      _camTarget.set(midX, 1.75, -1.2);
-      camera.lookAt(_camTarget);
+      const speedNorm = Math.min(1, Math.abs(localFighter.vx) / 5.5);
+      const bobY = Math.abs(Math.cos(localFighter.walkDistance * 3.6)) * 0.036 * speedNorm;
+      const bobZ = Math.sin(localFighter.walkDistance * 3.6) * 0.02 * speedNorm;
+      const idleBreath = Math.sin(elapsed * 2.2) * 0.01;
+      const koDrop = localFighter.phase === 'KO' ? -0.95 : localFighter.phase === 'STUNNED' ? -0.14 : 0;
+      const activeLunge =
+        localFighter.phase === 'ACTIVE'
+          ? facingSign * (localFighter.attackKind === 'heavy' ? 0.2 : 0.15)
+          : 0;
+      const eyeHeight =
+        (localFighter.character === 'samurai_guardian' ? 1.73 : 1.65) + bobY + idleBreath + koDrop;
+
+      _camGoal.set(localFighter.x + facingSign * 0.12 + activeLunge, eyeHeight, bobZ);
+      camera.position.x = THREE.MathUtils.damp(camera.position.x, _camGoal.x, 18, dt);
+      camera.position.y = THREE.MathUtils.damp(camera.position.y, _camGoal.y, 16, dt);
+      camera.position.z = THREE.MathUtils.damp(camera.position.z, _camGoal.z, 16, dt);
+
+      const targetFov =
+        localFighter.phase === 'ACTIVE'
+          ? localFighter.attackKind === 'heavy'
+            ? 69
+            : 67
+          : localFighter.invulnTimer > 0.05
+          ? 66.5
+          : 63;
+      if (Math.abs(camera.fov - targetFov) > 0.05) {
+        camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 12, dt);
+        camera.updateProjectionMatrix();
+      }
+
+      const lookY = remoteFighter.phase === 'KO' ? 0.58 : 1.42;
+      smoothedLookTarget.x = THREE.MathUtils.damp(smoothedLookTarget.x, remoteFighter.x, 22, dt);
+      smoothedLookTarget.y = THREE.MathUtils.damp(smoothedLookTarget.y, lookY, 18, dt);
+      smoothedLookTarget.z = THREE.MathUtils.damp(smoothedLookTarget.z, 0, 22, dt);
+      camera.lookAt(smoothedLookTarget);
+
+      // Subtle lateral movement bank roll in FPP
+      fpCameraRoll = THREE.MathUtils.damp(fpCameraRoll, -localFighter.vx * 0.008, 12, dt);
+      camera.rotation.z += fpCameraRoll;
 
       if (state.cameraTrauma > 0.005) {
         const shake = state.cameraTrauma * state.cameraTrauma;
-        camera.position.x += (Math.random() - 0.5) * shake * 0.45;
-        camera.position.y += (Math.random() - 0.5) * shake * 0.35;
-        camera.rotation.z += (Math.random() - 0.5) * shake * 0.04;
+        camera.position.x += (Math.random() - 0.5) * shake * 0.24;
+        camera.position.y += (Math.random() - 0.5) * shake * 0.24;
+        camera.rotation.z += (Math.random() - 0.5) * shake * 0.055;
+      }
+    } else {
+      playerRig.setFirstPersonHidden(false);
+      botRig.setFirstPersonHidden(false);
+      fpView.update(state.player, dt, elapsed, false);
+      if (Math.abs(camera.fov - 48) > 0.05) {
+        camera.fov = THREE.MathUtils.damp(camera.fov, 48, 10, dt);
+        camera.updateProjectionMatrix();
+      }
+
+      if (state.screen === 'title') {
+        // Phase 1 Standoff Vista: Wide establishing framing showing both fighters & world landmark
+        const orbitAngle = 0.25 + Math.sin(elapsed * 0.2) * 0.22;
+        _camGoal.set(
+          -1.75 + Math.sin(orbitAngle) * 10.6,
+          3.95 + Math.sin(elapsed * 0.45) * 0.16,
+          Math.cos(orbitAngle) * 10.6
+        );
+        camera.position.lerp(_camGoal, 1 - Math.exp(-4 * dt));
+        _camTarget.set(-1.6, 2.05, -2.2);
+        smoothedLookTarget.lerp(_camTarget, 1 - Math.exp(-10 * dt));
+        camera.lookAt(smoothedLookTarget);
+      } else {
+        // 4-Phase Third-Person Camera Choreography: Standoff -> Engagement -> Climax -> Resolution
+        const isStandoff = state.waitingForCamera || state.countdownTimer > 0 || state.stats.elapsedTime < 1.1;
+        const isResolution = state.winner !== null;
+        const isClimax = !isStandoff && !isResolution && (dist < 2.95 || state.cameraTrauma > 0.18);
+
+        let zoomZ = THREE.MathUtils.clamp(6.8 + dist * 0.72, 7.6, 11.4);
+        let camHeight = 3.05 + (zoomZ - 7.6) * 0.16;
+        let lookY = 1.75;
+        let lookZ = -1.2;
+
+        if (isStandoff) {
+          zoomZ = 10.4;
+          camHeight = 3.45;
+          lookY = 1.95;
+          lookZ = -2.2;
+        } else if (isClimax) {
+          zoomZ = THREE.MathUtils.clamp(5.9 + dist * 0.48, 6.2, 7.8);
+          camHeight = 2.48;
+          lookY = 1.68;
+          lookZ = -0.65;
+        } else if (isResolution) {
+          zoomZ = 11.6;
+          camHeight = 3.65;
+          lookY = 1.95;
+          lookZ = -2.4;
+        }
+
+        _camGoal.set(midX * 0.72, camHeight, zoomZ);
+        camera.position.x = THREE.MathUtils.damp(camera.position.x, _camGoal.x, 8, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, _camGoal.y, 7, dt);
+        camera.position.z = THREE.MathUtils.damp(camera.position.z, _camGoal.z, 7, dt);
+
+        smoothedLookTarget.x = THREE.MathUtils.damp(smoothedLookTarget.x, midX, 12, dt);
+        smoothedLookTarget.y = THREE.MathUtils.damp(smoothedLookTarget.y, lookY, 10, dt);
+        smoothedLookTarget.z = THREE.MathUtils.damp(smoothedLookTarget.z, lookZ, 10, dt);
+        camera.lookAt(smoothedLookTarget);
+
+        if (state.cameraTrauma > 0.005) {
+          const shake = state.cameraTrauma * state.cameraTrauma;
+          camera.position.x += (Math.random() - 0.5) * shake * 0.45;
+          camera.position.y += (Math.random() - 0.5) * shake * 0.35;
+          camera.rotation.z += (Math.random() - 0.5) * shake * 0.04;
+        }
       }
     }
 
-    renderer.render(scene, camera);
+    if (composer && !isSoftwareGl && activeQuality !== 'low') {
+      composer.render();
+    } else {
+      renderer.render(scene, camera);
+    }
     cachedDrawCalls = renderer.info.render.calls;
     cachedTriangles = renderer.info.render.triangles;
 
@@ -1107,8 +1416,10 @@ export function mountArenaScene(
 
   return {
     spawnSparkBurst,
+    spawnFireClash,
     spawnShockwave,
     setQuality,
+    setPerspective,
     getRenderMetrics: () => {
       const fpsStats = fpsMonitor.getStats();
       return {
@@ -1125,10 +1436,13 @@ export function mountArenaScene(
       window.removeEventListener('resize', handleResize);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       scene.environment = null;
+      composer?.dispose();
+      fpView.dispose();
       playerRig.dispose();
       botRig.dispose();
       population.dispose();
       majapahitWorlds.dispose();
+      sengokuWorld.dispose();
       textures.dispose();
       envRT.dispose();
       sunLight.shadow.map?.dispose();

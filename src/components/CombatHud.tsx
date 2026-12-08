@@ -5,11 +5,17 @@ import {
   type DifficultyId,
   type DuelMode,
 } from '../game/combatEngine';
+import { type CameraPerspective } from '../game/arenaScene';
 import { getCharacterSpec, type CharacterId } from '../game/characters';
-import { getLocationSpec, LOCATION_LIST, type LocationId } from '../game/locations';
+import {
+  getLocationSpec,
+  isSengokuLocation,
+  LOCATION_LIST,
+  type LocationId,
+} from '../game/locations';
 import { type PlayerSlotNumber } from '../game/multiplayerProtocol';
 import { type VisionStateSnapshot } from '../game/visionInput';
-import { getWeaponsForLocation, getWeaponSpec, type WeaponId } from '../game/weapons';
+import { getWeaponsForLocation, getWeaponSpec, type AttackDirection, type WeaponId } from '../game/weapons';
 import {
   getGraphicsQualitySpec,
   type GraphicsQualityId,
@@ -19,6 +25,13 @@ import { CharacterIcon } from './CharacterIcon';
 import { LocationIcon } from './LocationIcon';
 import { VisionCalibrationPanel } from './VisionCalibrationPanel';
 import { WeaponIcon } from './WeaponIcon';
+
+export type ScreenFxKind = 'hit' | 'clash' | 'parry' | 'guard_break' | 'dash';
+
+export interface ScreenFxEvent {
+  id: number;
+  kind: ScreenFxKind;
+}
 
 export interface HudSnapshot {
   mode: DuelMode;
@@ -34,6 +47,8 @@ export interface HudSnapshot {
   playerStamina: number;
   playerPhase: CombatPhase;
   playerGuarding: boolean;
+  playerDirection: AttackDirection;
+  playerComboStep: number;
   botCharacter: CharacterId;
   botWeapon: WeaponId;
   botHp: number;
@@ -42,6 +57,7 @@ export interface HudSnapshot {
   botStamina: number;
   botPhase: CombatPhase;
   botGuarding: boolean;
+  botDirection: AttackDirection;
   combo: number;
   p2Combo: number;
   elapsedTime: number;
@@ -56,7 +72,10 @@ export interface CalloutItem {
 interface CombatHudProps {
   hud: HudSnapshot;
   callouts: CalloutItem[];
+  screenFx?: ScreenFxEvent | null;
   muted: boolean;
+  perspective?: CameraPerspective;
+  onTogglePerspective?: () => void;
   visionEnabled: boolean;
   visionStatus: VisionStateSnapshot;
   videoRef: React.RefObject<HTMLVideoElement | null>;
@@ -71,6 +90,12 @@ interface CombatHudProps {
   onRestart: () => void;
   onRecalibrateVision?: () => void;
   onChangeVisionSensitivity?: (sensitivity: number) => void;
+  onTouchMoveDir?: (dir: -1 | 0 | 1) => void;
+  onTouchAttack?: () => void;
+  onTouchHeavyAttack?: () => void;
+  onTouchDash?: () => void;
+  onTouchGuard?: (held: boolean) => void;
+  onTouchCycleDirection?: () => void;
   mpSlot?: PlayerSlotNumber | null;
   mpRoomCode?: string | null;
   mpP1Name?: string;
@@ -88,10 +113,19 @@ function getStanceLabel(phase: CombatPhase, guarding: boolean): string {
   return guarding ? 'GUARD' : 'READY';
 }
 
+function getDirectionLabel(dir: AttackDirection): string {
+  if (dir === 'high') return 'ATAS';
+  if (dir === 'low') return 'BAWAH';
+  return 'TENGAH';
+}
+
 export const CombatHud: React.FC<CombatHudProps> = ({
   hud,
   callouts,
+  screenFx = null,
   muted,
+  perspective = 'fpp',
+  onTogglePerspective,
   visionEnabled,
   visionStatus,
   videoRef,
@@ -106,6 +140,12 @@ export const CombatHud: React.FC<CombatHudProps> = ({
   onRestart,
   onRecalibrateVision,
   onChangeVisionSensitivity,
+  onTouchMoveDir,
+  onTouchAttack,
+  onTouchHeavyAttack,
+  onTouchDash,
+  onTouchGuard,
+  onTouchCycleDirection,
   mpSlot = null,
   mpRoomCode = null,
   mpP1Name = 'Pemain 1',
@@ -130,14 +170,92 @@ export const CombatHud: React.FC<CombatHudProps> = ({
   const botHpPct = Math.max(0, Math.min(100, (hud.botHp / Math.max(1, hud.botMaxHp)) * 100));
   const botGhostPct = Math.max(0, Math.min(100, (hud.botGhostHp / Math.max(1, hud.botMaxHp)) * 100));
   const myCombo = isPvp && mpSlot === 2 ? hud.p2Combo : hud.combo;
+  const localHpPct = isPvp && mpSlot === 2 ? botHpPct : hpPct;
+  const lowHpWarning = localHpPct > 0 && localHpPct <= 28;
+  const localDirection = isPvp && mpSlot === 2 ? hud.botDirection : hud.playerDirection;
+  const localGuarding = isPvp && mpSlot === 2 ? hud.botGuarding : hud.playerGuarding;
+  const remotePhase = isPvp && mpSlot === 2 ? hud.playerPhase : hud.botPhase;
+  const remoteDirection = isPvp && mpSlot === 2 ? hud.playerDirection : hud.botDirection;
+  const incomingThreat = remotePhase === 'WINDUP' || remotePhase === 'ACTIVE';
+  const duelLive = !hud.waitingForCamera && hud.countdownTimer <= 0;
 
   return (
-    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-4 md:p-6">
+    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-2.5 sm:p-4 md:p-6">
+      {/* 2D Peripheral Combat Effects (GPU-composited radial vignettes & flash arcs, pointer-pass-through) */}
+      {lowHpWarning && duelLive && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 pointer-events-none"
+          style={{
+            background:
+              'radial-gradient(circle at center, transparent 58%, rgba(220, 38, 38, 0.34) 100%)',
+          }}
+        />
+      )}
+
+      {screenFx && (screenFx.kind === 'hit' || screenFx.kind === 'guard_break') && (
+        <div
+          key={screenFx.id}
+          aria-hidden="true"
+          className="fixed inset-0 pointer-events-none animate-hit-vignette"
+          style={{
+            background:
+              screenFx.kind === 'guard_break'
+                ? 'radial-gradient(circle at center, transparent 42%, rgba(249, 115, 22, 0.56) 100%)'
+                : 'radial-gradient(circle at center, transparent 48%, rgba(225, 29, 72, 0.52) 100%)',
+          }}
+        />
+      )}
+
+      {screenFx && screenFx.kind === 'clash' && (
+        <div key={screenFx.id} aria-hidden="true" className="fixed inset-0 pointer-events-none">
+          <div
+            className="absolute inset-0 animate-clash-flare"
+            style={{
+              background:
+                'radial-gradient(circle at center, rgba(254, 243, 199, 0.24) 0%, transparent 45%, rgba(245, 158, 11, 0.32) 100%)',
+            }}
+          />
+          <div
+            className="absolute top-1/2 left-1/2 w-56 sm:w-72 h-[2px] animate-clash-slash"
+            style={{
+              background:
+                'linear-gradient(90deg, transparent 0%, #fef08a 35%, #ffffff 50%, #f97316 70%, transparent 100%)',
+            }}
+          />
+        </div>
+      )}
+
+      {screenFx && screenFx.kind === 'parry' && (
+        <div key={screenFx.id} aria-hidden="true" className="fixed inset-0 pointer-events-none">
+          <div
+            className="absolute inset-0 animate-clash-flare"
+            style={{
+              background:
+                'radial-gradient(circle at center, transparent 52%, rgba(34, 211, 238, 0.38) 100%)',
+            }}
+          />
+          <div className="absolute top-1/2 left-1/2 w-32 h-32 rounded-full border-2 border-cyan-300/80 animate-parry-ring" />
+        </div>
+      )}
+
+      {screenFx && screenFx.kind === 'dash' && (
+        <div
+          key={screenFx.id}
+          aria-hidden="true"
+          className="fixed inset-0 pointer-events-none animate-dash-streak"
+          style={{
+            background:
+              'linear-gradient(90deg, rgba(186, 230, 253, 0.22) 0%, transparent 16%, transparent 84%, rgba(186, 230, 253, 0.22) 100%)',
+          }}
+        />
+      )}
+
       {/* Top Perimeter Duel Bars + Live Location Switcher + Utility Buttons */}
-      <div className="flex items-start justify-between gap-3 w-full">
+      <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-2 sm:gap-3 w-full">
         {/* Slot 1 Plate + Compact Live Weapon Bar (Top-Left) */}
-        <div className="flex flex-col gap-1.5">
-          <div className="w-64 sm:w-[344px] bg-[#0a101f]/90 border border-cyan-500/35 rounded-md p-3">
+        <div className="flex flex-col gap-1 sm:gap-1.5 w-[calc(50%-4px)] sm:w-auto min-w-0">
+          <div className="w-full sm:w-[270px] lg:w-[344px] bg-[#0a101f]/90 border border-cyan-500/35 rounded-md p-2 sm:p-3">
             <div className="flex items-baseline justify-between gap-2 mb-1.5">
               <div className="flex items-center gap-1.5 min-w-0">
                 <CharacterIcon character={hud.playerCharacter} className="w-4 h-4 shrink-0" />
@@ -154,7 +272,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 <span className="text-[11px] font-mono-num text-slate-400">{playerStance}</span>
                 <span
                   data-testid="player-hp-value"
-                  className="font-mono-num text-lg font-bold text-slate-50 leading-none"
+                  className="font-mono-num text-sm sm:text-lg font-bold text-slate-50 leading-none"
                 >
                   {Math.round(hud.playerHp)}
                 </span>
@@ -278,28 +396,30 @@ export const CombatHud: React.FC<CombatHudProps> = ({
         </div>
 
         {/* Slot 2 / Bot Plate + Square Utility Controls (Top-Right) */}
-        <div className="flex items-start gap-2.5">
-          <div className="w-60 sm:w-[344px] bg-[#0a101f]/90 border border-rose-500/35 rounded-md p-3">
-            <div className="flex items-baseline justify-between gap-2 mb-1.5">
-              <div className="flex items-baseline gap-2 shrink-0">
+        <div className="flex flex-col sm:flex-row items-end sm:items-start gap-1.5 sm:gap-2.5 w-[calc(50%-4px)] sm:w-auto min-w-0">
+          <div className="w-full sm:w-[270px] lg:w-[344px] bg-[#0a101f]/90 border border-rose-500/35 rounded-md p-2 sm:p-3">
+            <div className="flex items-baseline justify-between gap-1.5 sm:gap-2 mb-1.5">
+              <div className="flex items-baseline gap-1.5 sm:gap-2 shrink-0">
                 <span
                   data-testid="bot-hp-value"
-                  className="font-mono-num text-lg font-bold text-slate-50 leading-none"
+                  className="font-mono-num text-sm sm:text-lg font-bold text-slate-50 leading-none"
                 >
                   {Math.round(hud.botHp)}
                 </span>
-                <span className="text-[11px] font-mono-num text-slate-400">{botStance}</span>
+                <span className="hidden sm:inline text-[11px] font-mono-num text-slate-400">{botStance}</span>
               </div>
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="font-display text-[11px] font-bold tracking-wide text-rose-300 uppercase truncate">
+              <div className="flex items-center gap-1 min-w-0">
+                <span className="font-display text-[10px] sm:text-[11px] font-bold tracking-wide text-rose-300 uppercase truncate">
                   {isPvp
                     ? `${mpP2Name}${mpSlot === 2 ? ' (KAMU)' : ''} · ${p2Weapon.name}`
+                    : isSengokuLocation(hud.location)
+                    ? `${p2Char.name} · ${p2Weapon.name}`
                     : activeLoc.opponentName}
                 </span>
-                {isPvp ? (
-                  <CharacterIcon character={p2Char.id} className="w-4 h-4 shrink-0" />
+                {isPvp || isSengokuLocation(hud.location) ? (
+                  <CharacterIcon character={p2Char.id} className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 ) : (
-                  <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true">
                     <path d="M12 2L20 7V15L12 22L4 15V7L12 2Z" fill="#4c0519" stroke="#f43f5e" strokeWidth="2" />
                     <path d="M8 9L16 15M16 9L8 15" stroke="#fda4af" strokeWidth="2" />
                   </svg>
@@ -326,7 +446,27 @@ export const CombatHud: React.FC<CombatHudProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row gap-1.5 pointer-events-auto">
+          <div className="flex flex-row flex-wrap justify-end gap-1 sm:gap-1.5 pointer-events-auto">
+            {onTogglePerspective && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="hud-perspective-btn"
+                title="Ganti Kamera FPP / 3PP [V]"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onTogglePerspective();
+                }}
+                className={`h-7 sm:h-9 px-1.5 sm:px-2 rounded-md border flex items-center gap-1 text-[10px] font-mono-num font-bold cursor-pointer shrink-0 ${
+                  perspective === 'fpp'
+                    ? 'bg-cyan-500/20 border-cyan-400/75 text-cyan-200 hover:border-cyan-300'
+                    : 'bg-[#0a101f]/90 border-slate-700 text-amber-200 hover:border-amber-400'
+                }`}
+              >
+                <span>{perspective === 'fpp' ? 'FPP' : '3PP'}</span>
+                <span className="hidden sm:inline text-[9px] opacity-75">[V]</span>
+              </button>
+            )}
             {onCycleGraphicsQuality && (
               <button
                 type="button"
@@ -337,7 +477,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                   e.currentTarget.blur();
                   onCycleGraphicsQuality();
                 }}
-                className="h-9 px-2 rounded-md bg-[#0a101f]/90 border border-slate-700 hover:border-cyan-400 flex items-center gap-1.5 text-[10px] font-mono-num text-slate-200 cursor-pointer shrink-0"
+                className="h-7 sm:h-9 px-1.5 sm:px-2 rounded-md bg-[#0a101f]/90 border border-slate-700 hover:border-cyan-400 flex items-center gap-1 sm:gap-1.5 text-[10px] font-mono-num text-slate-200 cursor-pointer shrink-0"
               >
                 <span
                   data-testid="hud-fps-value"
@@ -351,8 +491,8 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 >
                   {renderMetrics && renderMetrics.fps > 0 ? `${renderMetrics.fps} FPS` : '-- FPS'}
                 </span>
-                <span className="text-slate-500">·</span>
-                <span className="text-amber-200 font-semibold">{qualitySpec.shortLabel}</span>
+                <span className="hidden sm:inline text-slate-500">·</span>
+                <span className="hidden sm:inline text-amber-200 font-semibold">{qualitySpec.shortLabel}</span>
               </button>
             )}
 
@@ -365,9 +505,9 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 e.currentTarget.blur();
                 onToggleMute();
               }}
-              className="w-9 h-9 rounded-md bg-[#0a101f]/90 border border-slate-700 hover:border-cyan-400 flex items-center justify-center text-slate-200 cursor-pointer"
+              className="w-7 h-7 sm:w-9 sm:h-9 rounded-md bg-[#0a101f]/90 border border-slate-700 hover:border-cyan-400 flex items-center justify-center text-slate-200 cursor-pointer"
             >
-              <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
+              <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 sm:w-4 sm:h-4" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M11 5L6 9H2v6h4l5 4V5z" />
                 {muted ? (
                   <path d="M23 9l-6 6M17 9l6 6" />
@@ -386,9 +526,9 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 e.currentTarget.blur();
                 onPause();
               }}
-              className="w-9 h-9 rounded-md bg-[#0a101f]/90 border border-slate-700 hover:border-cyan-400 flex items-center justify-center text-slate-200 cursor-pointer"
+              className="w-7 h-7 sm:w-9 sm:h-9 rounded-md bg-[#0a101f]/90 border border-slate-700 hover:border-cyan-400 flex items-center justify-center text-slate-200 cursor-pointer"
             >
-              <svg viewBox="0 0 24 24" className="w-4 h-4" fill="currentColor">
+              <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 sm:w-4 sm:h-4" fill="currentColor">
                 <rect x="6" y="5" width="4" height="14" rx="1" />
                 <rect x="14" y="5" width="4" height="14" rx="1" />
               </svg>
@@ -404,9 +544,9 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                   e.currentTarget.blur();
                   onRestart();
                 }}
-                className="w-9 h-9 rounded-md bg-[#0a101f]/90 border border-slate-700 hover:border-cyan-400 flex items-center justify-center text-slate-200 cursor-pointer"
+                className="w-7 h-7 sm:w-9 sm:h-9 rounded-md bg-[#0a101f]/90 border border-slate-700 hover:border-cyan-400 flex items-center justify-center text-slate-200 cursor-pointer"
               >
-                <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
+                <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 sm:w-4 sm:h-4" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8" />
                   <path d="M3 3v5h5" />
                 </svg>
@@ -415,6 +555,101 @@ export const CombatHud: React.FC<CombatHudProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Directional Stance & Threat Reticle (FPP) / Threat Indicator (3PP) */}
+      {perspective === 'fpp' && duelLive && (
+        <div
+          data-testid="fpp-reticle"
+          className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none flex flex-col items-center"
+          aria-hidden="true"
+        >
+          <div className="relative w-11 h-11 flex items-center justify-center">
+            {/* High stance / incoming threat bar */}
+            <span
+              className={`absolute top-0 w-4 h-[2.5px] rounded-full transition-colors ${
+                incomingThreat && remoteDirection === 'high'
+                  ? 'bg-rose-400 shadow-[0_0_8px_rgba(244,63,94,0.95)] scale-125'
+                  : localDirection === 'high'
+                  ? localGuarding
+                    ? 'bg-cyan-300 shadow-[0_0_6px_rgba(34,211,238,0.85)]'
+                    : 'bg-amber-300 shadow-[0_0_6px_rgba(251,191,36,0.8)]'
+                  : 'bg-amber-100/30'
+              }`}
+            />
+            {/* Mid stance / incoming threat bars */}
+            <span
+              className={`absolute left-0 w-2.5 h-[2px] rounded-full transition-colors ${
+                incomingThreat && remoteDirection === 'mid'
+                  ? 'bg-rose-400 shadow-[0_0_8px_rgba(244,63,94,0.95)] scale-125'
+                  : localDirection === 'mid'
+                  ? localGuarding
+                    ? 'bg-cyan-300 shadow-[0_0_6px_rgba(34,211,238,0.85)]'
+                    : 'bg-amber-300 shadow-[0_0_6px_rgba(251,191,36,0.8)]'
+                  : 'bg-amber-100/30'
+              }`}
+            />
+            <span
+              className={`absolute right-0 w-2.5 h-[2px] rounded-full transition-colors ${
+                incomingThreat && remoteDirection === 'mid'
+                  ? 'bg-rose-400 shadow-[0_0_8px_rgba(244,63,94,0.95)] scale-125'
+                  : localDirection === 'mid'
+                  ? localGuarding
+                    ? 'bg-cyan-300 shadow-[0_0_6px_rgba(34,211,238,0.85)]'
+                    : 'bg-amber-300 shadow-[0_0_6px_rgba(251,191,36,0.8)]'
+                  : 'bg-amber-100/30'
+              }`}
+            />
+            {/* Low stance / incoming threat bar */}
+            <span
+              className={`absolute bottom-0 w-4 h-[2.5px] rounded-full transition-colors ${
+                incomingThreat && remoteDirection === 'low'
+                  ? 'bg-rose-400 shadow-[0_0_8px_rgba(244,63,94,0.95)] scale-125'
+                  : localDirection === 'low'
+                  ? localGuarding
+                    ? 'bg-cyan-300 shadow-[0_0_6px_rgba(34,211,238,0.85)]'
+                    : 'bg-amber-300 shadow-[0_0_6px_rgba(251,191,36,0.8)]'
+                  : 'bg-amber-100/30'
+              }`}
+            />
+            {/* Center dot */}
+            <span
+              className={`w-1.5 h-1.5 rounded-full shadow-[0_0_4px_rgba(0,0,0,0.95)] ${
+                incomingThreat
+                  ? 'bg-rose-400'
+                  : localGuarding
+                  ? 'bg-cyan-300'
+                  : 'bg-amber-200/90'
+              }`}
+            />
+          </div>
+          <span
+            data-testid="stance-direction-label"
+            className={`mt-1 px-1.5 py-0.5 rounded-xs text-[9px] font-mono-num font-bold tracking-wider ${
+              incomingThreat
+                ? 'bg-rose-950/90 text-rose-300 border border-rose-500/60'
+                : localGuarding
+                ? 'bg-cyan-950/85 text-cyan-200 border border-cyan-500/45'
+                : 'bg-[#0a101f]/75 text-amber-200/90'
+            }`}
+          >
+            {incomingThreat
+              ? `AWAS ${getDirectionLabel(remoteDirection)}`
+              : getDirectionLabel(localDirection)}
+          </span>
+        </div>
+      )}
+
+      {perspective === 'tpp' && duelLive && incomingThreat && (
+        <div
+          data-testid="tpp-threat-indicator"
+          className="fixed top-28 sm:top-20 left-1/2 -translate-x-1/2 pointer-events-none whitespace-nowrap"
+          aria-hidden="true"
+        >
+          <span className="px-2.5 py-0.5 rounded bg-rose-950/90 border border-rose-500/65 text-[10px] font-mono-num font-bold tracking-wider text-rose-300">
+            SERANGAN {getDirectionLabel(remoteDirection)}
+          </span>
+        </div>
+      )}
 
       {/* Pre-Duel Camera Warmup & 3-2-1 Countdown */}
       {(hud.waitingForCamera || hud.countdownTimer > 0) && (
@@ -469,70 +704,164 @@ export const CombatHud: React.FC<CombatHudProps> = ({
         ))}
       </div>
 
-      {/* Bottom Row: Optional Compact CV PiP Monitor + Calibration Drawer + Flat Control Reference */}
-      <div className="flex items-end justify-between w-full">
-        {visionEnabled ? (
-          <div data-testid="vision-pip-cluster" className="flex items-end gap-2 pointer-events-auto">
-            <div className="relative w-44 h-32 rounded-md overflow-hidden border border-cyan-500/50 bg-[#0a101f]/95">
-              <video
-                ref={videoRef}
-                playsInline
-                muted
-                className="w-full h-full object-cover -scale-x-100 opacity-50"
-              />
-              <canvas
-                ref={pipCanvasRef}
-                width={176}
-                height={128}
-                className="absolute inset-0 w-full h-full -scale-x-100"
-              />
-              {/* Top Confidence & Calibration Toggle Bar */}
-              <div className="absolute top-1 left-1 right-1 flex items-center justify-between gap-1">
-                <span
-                  data-testid="cv-pip-confidence"
-                  className="bg-slate-950/90 border border-cyan-500/35 px-1.5 py-0.5 rounded-xs text-[9px] font-mono-num text-cyan-200"
-                >
-                  {Math.round(visionStatus.trackingConfidence * 100)}% · {visionStatus.gestureState}
-                </span>
+      {/* Bottom Row: Mobile Touch Pad (<640px) + Optional Compact CV PiP Monitor + Desktop Control Reference */}
+      <div className="flex flex-col gap-2 w-full">
+        {/* Mobile Touch Combat Pad (shown only on <640px while duel is live) */}
+        {duelLive && (
+          <div
+            data-testid="mobile-touch-controls"
+            className="flex sm:hidden items-end justify-between gap-2 w-full pointer-events-auto select-none"
+          >
+            {/* Movement & Stance Direction Pad (Bottom-Left) */}
+            <div className="flex flex-col gap-1.5">
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="touch-stance-btn"
+                onClick={() => onTouchCycleDirection?.()}
+                className="min-h-[44px] px-3 rounded-md bg-[#0a101f]/90 border border-amber-500/55 text-amber-200 font-mono-num text-xs font-bold touch-none active:scale-95"
+              >
+                ARAH: {getDirectionLabel(localDirection)}
+              </button>
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   tabIndex={-1}
-                  data-testid="cv-calibration-toggle"
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    setShowCalibration((v) => !v);
-                  }}
-                  className={`px-1.5 py-0.5 rounded-xs text-[9px] font-mono-num border cursor-pointer transition-colors ${
-                    showCalibration
-                      ? 'bg-cyan-500 text-slate-950 border-cyan-300 font-bold'
-                      : 'bg-slate-950/90 text-amber-200 border-amber-500/45 hover:border-amber-300'
-                  }`}
+                  aria-label="Gerak kiri"
+                  data-testid="touch-move-left"
+                  onPointerDown={() => onTouchMoveDir?.(-1)}
+                  onPointerUp={() => onTouchMoveDir?.(0)}
+                  onPointerLeave={() => onTouchMoveDir?.(0)}
+                  onPointerCancel={() => onTouchMoveDir?.(0)}
+                  className="min-w-[50px] min-h-[48px] rounded-md bg-[#0a101f]/90 border border-slate-600 text-slate-100 font-display text-lg font-bold touch-none active:bg-cyan-900/70"
                 >
-                  Kalibrasi
+                  &lt;
                 </button>
-              </div>
-              <div className="absolute bottom-1.5 left-1.5 right-1.5 bg-slate-950/90 px-2 py-1 rounded-xs text-[11px] font-mono-num text-center text-cyan-300 truncate">
-                {visionStatus.statusText} · {visionStatus.moveLabel}
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label="Gerak kanan"
+                  data-testid="touch-move-right"
+                  onPointerDown={() => onTouchMoveDir?.(1)}
+                  onPointerUp={() => onTouchMoveDir?.(0)}
+                  onPointerLeave={() => onTouchMoveDir?.(0)}
+                  onPointerCancel={() => onTouchMoveDir?.(0)}
+                  className="min-w-[50px] min-h-[48px] rounded-md bg-[#0a101f]/90 border border-slate-600 text-slate-100 font-display text-lg font-bold touch-none active:bg-cyan-900/70"
+                >
+                  &gt;
+                </button>
               </div>
             </div>
 
-            {showCalibration && (
-              <VisionCalibrationPanel
-                visionStatus={visionStatus}
-                onRecalibrate={() => onRecalibrateVision?.()}
-                onChangeSensitivity={(s) => onChangeVisionSensitivity?.(s)}
-                onClose={() => setShowCalibration(false)}
-              />
-            )}
+            {/* Combat Action Pad (Bottom-Right) */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="touch-attack-btn"
+                onPointerDown={() => onTouchAttack?.()}
+                className="min-w-[66px] min-h-[48px] px-2.5 rounded-md bg-cyan-600/85 border border-cyan-300/80 text-white font-display text-xs font-bold tracking-wide touch-none active:scale-95"
+              >
+                SERANG
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="touch-heavy-btn"
+                onPointerDown={() => onTouchHeavyAttack?.()}
+                className="min-w-[66px] min-h-[48px] px-2.5 rounded-md bg-amber-600/85 border border-amber-300/80 text-stone-950 font-display text-xs font-bold tracking-wide touch-none active:scale-95"
+              >
+                BERAT
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="touch-guard-btn"
+                onPointerDown={() => onTouchGuard?.(true)}
+                onPointerUp={() => onTouchGuard?.(false)}
+                onPointerLeave={() => onTouchGuard?.(false)}
+                onPointerCancel={() => onTouchGuard?.(false)}
+                className="min-w-[66px] min-h-[48px] px-2.5 rounded-md bg-sky-900/90 border border-sky-400/75 text-sky-100 font-display text-xs font-bold tracking-wide touch-none active:bg-sky-700"
+              >
+                TANGKIS
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="touch-dash-btn"
+                onPointerDown={() => onTouchDash?.()}
+                className="min-w-[66px] min-h-[48px] px-2.5 rounded-md bg-slate-800/90 border border-slate-500/80 text-slate-100 font-display text-xs font-bold tracking-wide touch-none active:scale-95"
+              >
+                DASH
+              </button>
+            </div>
           </div>
-        ) : (
-          <div />
         )}
 
-        <div className="text-[11px] text-amber-100 bg-[#140d07]/80 px-3 py-1 rounded-md tracking-wide">
-          {isPvp
-            ? 'A / D Move · W / S Arah · Space Strike · F Berat · C Tipuan · E Parry · Shift Dash · P Menu'
-            : 'L Tempat · 1–4 Senjata · A / D Move · W / S Arah · Space Strike · F Berat · C Tipuan · E Parry · Shift Dash'}
+        <div className="flex items-end justify-between w-full">
+          {visionEnabled ? (
+            <div data-testid="vision-pip-cluster" className="flex items-end gap-2 pointer-events-auto">
+              <div className="relative w-32 h-24 sm:w-44 sm:h-32 rounded-md overflow-hidden border border-cyan-500/50 bg-[#0a101f]/95">
+                <video
+                  ref={videoRef}
+                  playsInline
+                  muted
+                  className="w-full h-full object-cover -scale-x-100 opacity-50"
+                />
+                <canvas
+                  ref={pipCanvasRef}
+                  width={176}
+                  height={128}
+                  className="absolute inset-0 w-full h-full -scale-x-100"
+                />
+                {/* Top Confidence & Calibration Toggle Bar */}
+                <div className="absolute top-1 left-1 right-1 flex items-center justify-between gap-1">
+                  <span
+                    data-testid="cv-pip-confidence"
+                    className="bg-slate-950/90 border border-cyan-500/35 px-1.5 py-0.5 rounded-xs text-[9px] font-mono-num text-cyan-200"
+                  >
+                    {Math.round(visionStatus.trackingConfidence * 100)}% · {visionStatus.gestureState}
+                  </span>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    data-testid="cv-calibration-toggle"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      setShowCalibration((v) => !v);
+                    }}
+                    className={`px-1.5 py-0.5 rounded-xs text-[9px] font-mono-num border cursor-pointer transition-colors ${
+                      showCalibration
+                        ? 'bg-cyan-500 text-slate-950 border-cyan-300 font-bold'
+                        : 'bg-slate-950/90 text-amber-200 border-amber-500/45 hover:border-amber-300'
+                    }`}
+                  >
+                    Kalibrasi
+                  </button>
+                </div>
+                <div className="absolute bottom-1.5 left-1.5 right-1.5 bg-slate-950/90 px-2 py-1 rounded-xs text-[11px] font-mono-num text-center text-cyan-300 truncate">
+                  {visionStatus.statusText} · {visionStatus.moveLabel}
+                </div>
+              </div>
+
+              {showCalibration && (
+                <VisionCalibrationPanel
+                  visionStatus={visionStatus}
+                  onRecalibrate={() => onRecalibrateVision?.()}
+                  onChangeSensitivity={(s) => onChangeVisionSensitivity?.(s)}
+                  onClose={() => setShowCalibration(false)}
+                />
+              )}
+            </div>
+          ) : (
+            <div />
+          )}
+
+          <div className="hidden sm:block text-[11px] text-amber-100 bg-[#140d07]/80 px-3 py-1 rounded-md tracking-wide">
+            {isPvp
+              ? 'V Kamera · A/D Move · W/S Arah · Space Strike · F Berat · C Tipuan · E Parry · Shift Dash'
+              : 'V Kamera · L Tempat · 1–4 Senjata · A/D Move · W/S Arah · Space Strike · F Berat · C Tipuan · E Parry'}
+          </div>
         </div>
       </div>
     </div>

@@ -1,4 +1,9 @@
-import { isMajapahitLocation, type LocationEra, type LocationId } from './locations.ts';
+import {
+  isMajapahitLocation,
+  isSengokuLocation,
+  type LocationEra,
+  type LocationId,
+} from './locations.ts';
 import { type WeaponId } from './weapons.ts';
 
 export type CharacterId =
@@ -9,7 +14,9 @@ export type CharacterId =
   | 'jawa_pengembara'
   | 'jawa_prajurit'
   | 'jawa_pandai'
-  | 'jawa_pengawal';
+  | 'jawa_pengawal'
+  | 'samurai_ronin'
+  | 'samurai_guardian';
 
 export interface CharacterSpec {
   id: CharacterId;
@@ -26,6 +33,9 @@ export interface CharacterSpec {
   parryWindowBonus: number;
   blockDamageScale: number;
   dashCooldownMult: number;
+  counterDamageMult?: number;
+  heavyGuardDrainBonus?: number;
+  bodyScale?: [number, number, number];
   skinColor: number;
   tunicColor: number;
   crestColor: number;
@@ -257,6 +267,65 @@ export const GLADIATOR_CHARACTERS: Record<CharacterId, CharacterSpec> = {
     crestHeightScale: 0,
     shieldScale: 0.78,
   },
+  // Sengoku Period Samurai (15th-16th Century Japan)
+  samurai_ronin: {
+    id: 'samurai_ronin',
+    era: 'sengoku',
+    name: 'The Ronin',
+    titleLabel: 'Sabar & Presisi (35 thn · 178cm)',
+    perkSummary: 'Parry Tajam +0.11s · Counter 1.75x',
+    defaultWeapon: 'katana',
+    maxHp: 105,
+    moveSpeedMult: 1.08,
+    staminaRegenMult: 1.18,
+    damageMult: 1.08,
+    rangeBonus: 0.06,
+    parryWindowBonus: 0.11,
+    blockDamageScale: 0.52,
+    dashCooldownMult: 0.78,
+    counterDamageMult: 1.75,
+    bodyScale: [1.0, 1.0, 1.0],
+    skinColor: 0xd4a984,
+    tunicColor: 0x1b2b48, // Kimono biru tua
+    crestColor: 0x14171d, // Haori hitam & ikat pinggang
+    armorColor: 0x2c3340, // Pelindung bahu sederhana (sode besi tua)
+    accentHex: '#38bdf8',
+    hasCrest: false,
+    hasFaceGuard: false,
+    hasHeadband: false,
+    hasShirt: true,
+    crestHeightScale: 0,
+    shieldScale: 0,
+  },
+  samurai_guardian: {
+    id: 'samurai_guardian',
+    era: 'sengoku',
+    name: 'The Clan Guardian',
+    titleLabel: 'Berat & Agresif (29 thn · 183cm)',
+    perkSummary: 'HP 130 · DMG +24% · Tembus Blok',
+    defaultWeapon: 'yari',
+    maxHp: 130,
+    moveSpeedMult: 0.9,
+    staminaRegenMult: 0.94,
+    damageMult: 1.24,
+    rangeBonus: 0.14,
+    parryWindowBonus: 0.01,
+    blockDamageScale: 0.34,
+    dashCooldownMult: 1.12,
+    heavyGuardDrainBonus: 12,
+    bodyScale: [1.12, 1.05, 1.1],
+    skinColor: 0xcca07a,
+    tunicColor: 0x5c1a16, // Yoroi merah gelap
+    crestColor: 0x452818, // Cokelat kulit & tali yoroi
+    armorColor: 0x6b201b, // Kabuto & pelindung dada merah tua-cokelat
+    accentHex: '#ef4444',
+    hasCrest: true,
+    hasFaceGuard: true,
+    hasHeadband: false,
+    hasShirt: true,
+    crestHeightScale: 0.95,
+    shieldScale: 0,
+  },
 };
 
 export const ROME_CHARACTER_LIST: CharacterSpec[] = [
@@ -273,9 +342,15 @@ export const MAJAPAHIT_CHARACTER_LIST: CharacterSpec[] = [
   GLADIATOR_CHARACTERS.jawa_pengawal,
 ];
 
+export const SENGOKU_CHARACTER_LIST: CharacterSpec[] = [
+  GLADIATOR_CHARACTERS.samurai_ronin,
+  GLADIATOR_CHARACTERS.samurai_guardian,
+];
+
 export const CHARACTER_LIST: CharacterSpec[] = ROME_CHARACTER_LIST;
 
 export function getCharactersForLocation(location: LocationId): CharacterSpec[] {
+  if (isSengokuLocation(location)) return SENGOKU_CHARACTER_LIST;
   return isMajapahitLocation(location) ? MAJAPAHIT_CHARACTER_LIST : ROME_CHARACTER_LIST;
 }
 

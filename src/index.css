@@ -45,3 +45,83 @@
 .animate-callout {
   animation: calloutPop 0.72s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
+
+@keyframes hitVignette {
+  0% {
+    opacity: 0.9;
+    transform: scale(1.04);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+.animate-hit-vignette {
+  animation: hitVignette 0.38s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes clashFlare {
+  0% {
+    opacity: 0.92;
+    transform: scale(1.03);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+.animate-clash-flare {
+  animation: clashFlare 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes clashSlashFlash {
+  0% {
+    opacity: 0.88;
+    transform: translate(-50%, -50%) rotate(-18deg) scaleX(0.35);
+  }
+  35% {
+    opacity: 0.95;
+    transform: translate(-50%, -50%) rotate(-18deg) scaleX(1.15);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(-18deg) scaleX(1.35);
+  }
+}
+
+.animate-clash-slash {
+  animation: clashSlashFlash 0.32s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes parryRing {
+  0% {
+    opacity: 0.92;
+    transform: translate(-50%, -50%) scale(0.45);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.45);
+  }
+}
+
+.animate-parry-ring {
+  animation: parryRing 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes dashStreak {
+  0% {
+    opacity: 0.72;
+    transform: scaleX(0.92);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1.06);
+  }
+}
+
+.animate-dash-streak {
+  animation: dashStreak 0.28s ease-out forwards;
+}
+

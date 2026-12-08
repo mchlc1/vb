@@ -1,4 +1,9 @@
-import { isMajapahitLocation, type LocationEra, type LocationId } from './locations.ts';
+import {
+  isMajapahitLocation,
+  isSengokuLocation,
+  type LocationEra,
+  type LocationId,
+} from './locations.ts';
 
 export type WeaponId =
   | 'gladius'
@@ -8,7 +13,9 @@ export type WeaponId =
   | 'keris'
   | 'golok'
   | 'pedang'
-  | 'tombak';
+  | 'tombak'
+  | 'katana'
+  | 'yari';
 
 export type WeaponStyle = 'slash' | 'thrust';
 export type AttackDirection = 'high' | 'mid' | 'low';
@@ -262,6 +269,61 @@ export const GLADIATOR_WEAPONS: Record<WeaponId, WeaponSpec> = {
       guardBreakDrain: 36,
     },
   },
+  // Sengoku Period (15th-16th Century Japan) Weapons
+  katana: {
+    id: 'katana',
+    era: 'sengoku',
+    hotkey: '1',
+    name: 'Katana',
+    gladiatorClass: 'The Ronin',
+    roleLabel: 'Presisi · Tebasan Melengkung 100cm',
+    style: 'slash',
+    damage: 17,
+    strikeRange: 2.52,
+    windupDuration: 0.078,
+    activeDuration: 0.095,
+    recoveryDuration: 0.155,
+    staminaCost: 13,
+    slashColorHex: 0xe2e8f0,
+    accentHex: '#38bdf8',
+    moveset: {
+      heavyDamageMult: 1.62,
+      heavyWindupMult: 1.5,
+      heavyRecoveryMult: 1.24,
+      heavyStaminaCost: 24,
+      highReachBonus: 0.1,
+      lowReachBonus: 0.08,
+      comboFinisherMult: 1.32,
+      guardBreakDrain: 27,
+    },
+  },
+  yari: {
+    id: 'yari',
+    era: 'sengoku',
+    hotkey: '2',
+    name: 'Yari',
+    gladiatorClass: 'The Clan Guardian',
+    roleLabel: 'Gagang Panjang · Tusukan Berat',
+    style: 'thrust',
+    damage: 22,
+    strikeRange: 3.38,
+    windupDuration: 0.142,
+    activeDuration: 0.118,
+    recoveryDuration: 0.242,
+    staminaCost: 19,
+    slashColorHex: 0xfca5a5,
+    accentHex: '#ef4444',
+    moveset: {
+      heavyDamageMult: 1.68,
+      heavyWindupMult: 1.64,
+      heavyRecoveryMult: 1.4,
+      heavyStaminaCost: 34,
+      highReachBonus: 0.16,
+      lowReachBonus: 0.22,
+      comboFinisherMult: 1.24,
+      guardBreakDrain: 40,
+    },
+  },
 };
 
 export const ROME_WEAPON_LIST: WeaponSpec[] = [
@@ -278,9 +340,15 @@ export const MAJAPAHIT_WEAPON_LIST: WeaponSpec[] = [
   GLADIATOR_WEAPONS.tombak,
 ];
 
+export const SENGOKU_WEAPON_LIST: WeaponSpec[] = [
+  GLADIATOR_WEAPONS.katana,
+  GLADIATOR_WEAPONS.yari,
+];
+
 export const WEAPON_LIST: WeaponSpec[] = ROME_WEAPON_LIST;
 
 export function getWeaponsForLocation(location: LocationId): WeaponSpec[] {
+  if (isSengokuLocation(location)) return SENGOKU_WEAPON_LIST;
   return isMajapahitLocation(location) ? MAJAPAHIT_WEAPON_LIST : ROME_WEAPON_LIST;
 }
 

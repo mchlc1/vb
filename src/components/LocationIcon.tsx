@@ -39,6 +39,15 @@ export const LocationIcon: React.FC<LocationIconProps> = ({
           <path d="M2 20c4-1.5 8 1.5 12 0s6-1 8 0" stroke="#84cc16" strokeWidth="1.8" strokeLinecap="round" />
         </svg>
       );
+    case 'sengoku_bamboo':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none">
+          <path d="M5 7h14M6.5 10.5h11" stroke="#ea580c" strokeWidth="2" strokeLinecap="round" />
+          <path d="M8.5 10.5V20M15.5 10.5V20" stroke="#c2410c" strokeWidth="2" strokeLinecap="round" />
+          <path d="M4 5v15M20 4v16" stroke="#65a30d" strokeWidth="1.6" strokeLinecap="round" />
+          <path d="M3 9l2-1.5M19 8l2-1.5" stroke="#84cc16" strokeWidth="1.4" strokeLinecap="round" />
+        </svg>
+      );
     case 'colosseum':
     default:
       return (

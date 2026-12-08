@@ -67,6 +67,23 @@ export const CharacterIcon: React.FC<CharacterIconProps> = ({
           <path d="M6 20c1.5-3.3 4-4.5 6-4.5s4.5 1.2 6 4.5" stroke="#84cc16" strokeWidth="2" strokeLinecap="round" />
         </svg>
       );
+    case 'samurai_ronin':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none">
+          <circle cx="12" cy="9.5" r="4.2" fill="#d6a784" stroke="#60a5fa" strokeWidth="1.2" />
+          <path d="M7.8 8.5c1.2-3 7.2-3 8.4 0" stroke="#0f172a" strokeWidth="2.6" strokeLinecap="round" />
+          <path d="M5.5 20l2-5.5h9l2 5.5" fill="#1e3a8a" stroke="#1e293b" strokeWidth="1.5" />
+          <path d="M9.5 14.5l2.5 3.5 2.5-3.5" stroke="#0f172a" strokeWidth="1.6" />
+        </svg>
+      );
+    case 'samurai_guardian':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none">
+          <path d="M6 11c0-3.5 2.6-6 6-6s6 2.5 6 6v3H6v-3z" fill="#3f2b22" stroke="#f59e0b" strokeWidth="1.3" />
+          <path d="M9 4.5l3 2.5 3-2.5" stroke="#fbbf24" strokeWidth="1.7" strokeLinecap="round" />
+          <path d="M5 20l2-5h10l2 5" fill="#7f1d1d" stroke="#fca5a5" strokeWidth="1.3" />
+        </svg>
+      );
     case 'murmillo':
     default:
       return (

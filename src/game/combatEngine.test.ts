@@ -488,6 +488,117 @@ test('Parry anti-flicker cooldown prevents instant guard drop and re-raise spamm
   assert.ok(state.player.guardTimer >= 0.15, `Expected anti-flicker elevated guardTimer, got ${state.player.guardTimer}`);
 });
 
+test('Sengoku Bamboo Forest pairs Ronin vs Clan Guardian asymmetrically and supports Katana & Yari combat perks', () => {
+  const state = createInitialDuelState('title');
+  const sengokuSwitch = setPlayerLocation(state, 'sengoku_bamboo');
+  assert.equal(sengokuSwitch.changedEra, true);
+  assert.equal(state.location, 'sengoku_bamboo');
+  assert.equal(state.player.character, 'samurai_ronin');
+  assert.equal(state.player.weapon, 'katana');
+  assert.equal(state.bot.character, 'samurai_guardian');
+  assert.equal(state.bot.weapon, 'yari');
+
+  // Switching to Clan Guardian automatically swaps solo bot rival to The Ronin
+  assert.equal(setPlayerCharacter(state, 'samurai_guardian', true), true);
+  assert.equal(state.player.weapon, 'yari');
+  assert.equal(state.player.maxHp, GLADIATOR_CHARACTERS.samurai_guardian.maxHp);
+  assert.equal(state.bot.character, 'samurai_ronin');
+  assert.equal(state.bot.weapon, 'katana');
+
+  // 1. Ronin counterDamageMult (1.75x) amplifies Katana hit against STUNNED rival
+  const roninCounterState = createInitialDuelState(
+    'playing',
+    'katana',
+    'yari',
+    'samurai_ronin',
+    'sengoku_bamboo',
+    'normal'
+  );
+  roninCounterState.player.x = 0;
+  roninCounterState.bot.x = 1.8;
+  roninCounterState.bot.phase = 'STUNNED';
+  roninCounterState.bot.phaseTimer = 0;
+  roninCounterState.bot.phaseDuration = 0.8;
+  const startBotHp = roninCounterState.bot.hp;
+
+  stepDuelSimulation(roninCounterState, 0.016, { ...idleInputs, attackJustPressed: true });
+  for (let i = 0; i < 5; i++) {
+    stepDuelSimulation(roninCounterState, 0.04, idleInputs);
+  }
+  const expectedCounterDamage = Math.round(
+    GLADIATOR_WEAPONS.katana.damage *
+      GLADIATOR_CHARACTERS.samurai_ronin.damageMult *
+      (GLADIATOR_CHARACTERS.samurai_ronin.counterDamageMult ?? 1)
+  );
+  assert.equal(roninCounterState.bot.hp, startBotHp - expectedCounterDamage);
+
+  // 2. Yari + Clan Guardian hits from 3.45m (3.38 + 0.14 = 3.52m) where Katana whiffs
+  const katanaWhiffState = createInitialDuelState(
+    'playing',
+    'katana',
+    'yari',
+    'samurai_ronin',
+    'sengoku_bamboo',
+    'normal'
+  );
+  katanaWhiffState.player.x = -1.725;
+  katanaWhiffState.bot.x = 1.725; // 3.45m apart
+  const whiffHpBefore = katanaWhiffState.bot.hp;
+  stepDuelSimulation(katanaWhiffState, 0.016, { ...idleInputs, attackJustPressed: true });
+  for (let i = 0; i < 5; i++) stepDuelSimulation(katanaWhiffState, 0.04, idleInputs);
+  assert.equal(katanaWhiffState.bot.hp, whiffHpBefore);
+
+  const yariReachState = createInitialDuelState(
+    'playing',
+    'yari',
+    'katana',
+    'samurai_guardian',
+    'sengoku_bamboo',
+    'normal'
+  );
+  yariReachState.player.x = -1.725;
+  yariReachState.bot.x = 1.725; // 3.45m apart
+  const yariHpBefore = yariReachState.bot.hp;
+  stepDuelSimulation(yariReachState, 0.016, { ...idleInputs, attackJustPressed: true });
+  for (let i = 0; i < 6; i++) stepDuelSimulation(yariReachState, 0.045, idleInputs);
+  assert.ok(yariReachState.bot.hp < yariHpBefore, 'Clan Guardian with Yari should land strike at 3.45m');
+});
+
+test('simultaneous ACTIVE strikes inside range trigger SWORD_CLASH with mutual recoil and 0 HP damage', () => {
+  const clashState = createInitialDuelState(
+    'playing',
+    'katana',
+    'katana',
+    'samurai_ronin',
+    'sengoku_bamboo',
+    'normal'
+  );
+  clashState.player.x = -0.9;
+  clashState.bot.x = 0.9; // 1.8m apart, overlapping active strike range
+  const pHpBefore = clashState.player.hp;
+  const bHpBefore = clashState.bot.hp;
+
+  clashState.player.phase = 'ACTIVE';
+  clashState.player.phaseTimer = 0.03;
+  clashState.player.phaseDuration = 0.1;
+  clashState.player.hasRegisteredHit = false;
+
+  clashState.bot.phase = 'ACTIVE';
+  clashState.bot.phaseTimer = 0.03;
+  clashState.bot.phaseDuration = 0.1;
+  clashState.bot.hasRegisteredHit = false;
+
+  stepDuelSimulation(clashState, 0.016, idleInputs);
+
+  assert.ok(clashState.events.some((e) => e.type === 'SWORD_CLASH'), 'Expected SWORD_CLASH event');
+  assert.equal(clashState.player.hp, pHpBefore);
+  assert.equal(clashState.bot.hp, bHpBefore);
+  assert.equal(clashState.player.phase, 'RECOVERY');
+  assert.equal(clashState.bot.phase, 'RECOVERY');
+  assert.ok(clashState.player.vx < 0 && clashState.bot.vx > 0, 'Both duelists should recoil apart');
+  assert.ok(clashState.hitstopTimer > 0, 'Sword clash should trigger brief impact hitstop');
+});
+
 
 
 

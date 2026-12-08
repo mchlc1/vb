@@ -32,6 +32,7 @@ export interface FighterRig {
     facingSign: number,
     armOverride?: ArmTrackingTarget
   ) => void;
+  setFirstPersonHidden: (hidden: boolean) => void;
   setShadowsEnabled: (enabled: boolean) => void;
   dispose: () => void;
 }
@@ -233,6 +234,51 @@ export function createGladiatorRig(
   clothBeltDrape.visible = false;
   hips.add(clothBeltDrape);
 
+  // Sengoku Hakama Pleated Skirt + Black Katana Saya Scabbard + Yoroi Kusazuri Tassets
+  const hakamaSkirt = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.25, 0.34, 0.64, 14)),
+    clothMat
+  );
+  hakamaSkirt.scale.set(1.06, 1, 1.24);
+  hakamaSkirt.position.y = -0.22;
+  hakamaSkirt.visible = false;
+  hips.add(hakamaSkirt);
+
+  const kusazuriGroup = new THREE.Group();
+  kusazuriGroup.visible = false;
+  for (const side of [-1, 1]) {
+    const tasset = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.22, 0.32, 0.38)),
+      armorMat
+    );
+    tasset.position.set(side * 0.19, -0.1, 0);
+    tasset.rotation.z = side * 0.14;
+    kusazuriGroup.add(tasset);
+  }
+  const frontTasset = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.3, 0.06)), armorMat);
+  frontTasset.position.set(0, -0.1, 0.23);
+  frontTasset.rotation.x = -0.14;
+  kusazuriGroup.add(frontTasset);
+  hips.add(kusazuriGroup);
+
+  const katanaSayaGroup = new THREE.Group();
+  katanaSayaGroup.visible = false;
+  const sayaBody = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.036, 0.048, 1.02)),
+    blackHairMat
+  );
+  sayaBody.position.set(-0.27, 0.04, -0.08);
+  sayaBody.rotation.set(0.28, -0.06, 0);
+  katanaSayaGroup.add(sayaBody);
+  const sayaKojiri = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.022, 0.024, 0.06, 8)),
+    armorMat
+  );
+  sayaKojiri.rotation.x = Math.PI / 2 + 0.28;
+  sayaKojiri.position.set(-0.27, -0.1, -0.57);
+  katanaSayaGroup.add(sayaKojiri);
+  hips.add(katanaSayaGroup);
+
   const beltMesh = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.245, 0.245, 0.11, 12)),
     leatherMat
@@ -372,6 +418,41 @@ export function createGladiatorRig(
   shoulderSash.position.set(0, 0.6, -0.05);
   spine.add(shoulderSash);
 
+  // Sengoku Ronin Haori Open Lapels & Iron Sode / Clan Guardian Yoroi Breastplate
+  const haoriCoatGroup = new THREE.Group();
+  haoriCoatGroup.visible = false;
+  for (const side of [-1, 1]) {
+    const lapel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.56, 0.34)), coreMat);
+    lapel.position.set(side * 0.21, 0.45, 0.01);
+    haoriCoatGroup.add(lapel);
+  }
+  const haoriBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.56, 0.08)), coreMat);
+  haoriBack.position.set(0, 0.45, -0.14);
+  haoriCoatGroup.add(haoriBack);
+  spine.add(haoriCoatGroup);
+
+  const yoroiDoGroup = new THREE.Group();
+  yoroiDoGroup.visible = false;
+  const doChest = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.64, 0.52, 0.36)), armorMat);
+  doChest.position.set(0, 0.48, 0.01);
+  yoroiDoGroup.add(doChest);
+  const doCordBand = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.66, 0.08, 0.38)), coreMat);
+  doCordBand.position.set(0, 0.32, 0.01);
+  yoroiDoGroup.add(doCordBand);
+  spine.add(yoroiDoGroup);
+
+  const sodeLeft = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.24, 0.24)), armorMat);
+  sodeLeft.position.set(-0.46, 0.64, 0);
+  sodeLeft.rotation.z = 0.24;
+  sodeLeft.visible = false;
+  spine.add(sodeLeft);
+
+  const sodeRight = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.24, 0.24)), armorMat);
+  sodeRight.position.set(0.46, 0.64, 0);
+  sodeRight.rotation.z = -0.24;
+  sodeRight.visible = false;
+  spine.add(sodeRight);
+
   // 4. Neck, Roman Helmet OR Serious Javanese Head with Black Tied-Back Hair / Udeng Headband
   const neck = new THREE.Group();
   neck.position.y = 0.78;
@@ -457,6 +538,27 @@ export function createGladiatorRig(
   const horsehairCrest = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.065, 0.15, 0.38)), coreMat);
   horsehairCrest.position.set(0, 0.49, -0.03);
   neck.add(horsehairCrest);
+
+  // Sengoku Kabuto Shikoro Neck Guard & Simple Kuwagata Crest + Chonmage Topknot
+  const kabutoShikoro = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.19, 0.28, 0.16, 14, 1, false, Math.PI * 0.45, Math.PI * 1.1)),
+    armorMat
+  );
+  kabutoShikoro.position.set(0, 0.15, -0.03);
+  kabutoShikoro.visible = false;
+  neck.add(kabutoShikoro);
+
+  const kabutoCrest = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.11, 0.016, 6, 12, Math.PI)), steelMat);
+  kabutoCrest.position.set(0, 0.38, 0.16);
+  kabutoCrest.rotation.z = Math.PI;
+  kabutoCrest.visible = false;
+  neck.add(kabutoCrest);
+
+  const chonmageKnot = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.03, 0.036, 0.13, 8)), blackHairMat);
+  chonmageKnot.position.set(0, 0.26, -0.17);
+  chonmageKnot.rotation.x = 0.72;
+  chonmageKnot.visible = false;
+  neck.add(chonmageKnot);
 
   // 5. Right Sword Arm (Bronze Galerus hidden in Majapahit)
   const rShoulder = new THREE.Group();
@@ -687,6 +789,64 @@ export function createGladiatorRig(
   tombakHead.position.y = 1.76;
   tombakGroup.add(tombakHead);
 
+  // --- SENGOKU JAPANESE WEAPONS ---
+  // 1) Katana (~100cm curved single-edged blade, tsuba handguard, wrapped tsuka hilt)
+  const katanaGroup = new THREE.Group();
+  katanaGroup.visible = false;
+  weaponMount.add(katanaGroup);
+  const katanaKashira = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.025, 0.027, 0.05, 8)), armorMat);
+  katanaKashira.position.y = -0.15;
+  katanaGroup.add(katanaKashira);
+  const katanaTsuka = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.024, 0.026, 0.28, 8)), blackHairMat);
+  katanaTsuka.position.y = 0.0;
+  katanaGroup.add(katanaTsuka);
+  const katanaTsuba = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.068, 0.068, 0.018, 14)), armorMat);
+  katanaTsuba.position.y = 0.15;
+  katanaGroup.add(katanaTsuba);
+  // Continuous curved katana blade (~100cm overall length)
+  const rigKatanaShape = new THREE.Shape();
+  rigKatanaShape.moveTo(0.0, 0.155);
+  rigKatanaShape.quadraticCurveTo(0.036, 0.65, 0.088, 1.14);
+  rigKatanaShape.lineTo(0.112, 1.24);
+  rigKatanaShape.lineTo(0.054, 1.14);
+  rigKatanaShape.quadraticCurveTo(0.002, 0.65, -0.032, 0.155);
+  rigKatanaShape.closePath();
+  const rigKatanaBladeGeo = trackGeo(
+    new THREE.ExtrudeGeometry(rigKatanaShape, {
+      depth: 0.01,
+      bevelEnabled: true,
+      bevelThickness: 0.0025,
+      bevelSize: 0.002,
+      bevelSegments: 2,
+      curveSegments: 16,
+    })
+  );
+  rigKatanaBladeGeo.translate(0, 0, -0.005);
+  const rigKatanaBlade = new THREE.Mesh(rigKatanaBladeGeo, swordEdgeMat);
+  rigKatanaBlade.rotation.y = Math.PI / 2;
+  katanaGroup.add(rigKatanaBlade);
+
+  // 2) Yari (Long Traditional Japanese Spear + Straight Su-Yari Steel Blade)
+  const yariGroup = new THREE.Group();
+  yariGroup.visible = false;
+  weaponMount.add(yariGroup);
+  const yariShaft = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.026, 0.029, 2.28, 8)), woodMat);
+  yariShaft.position.y = 0.42;
+  yariGroup.add(yariShaft);
+  const yariButt = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.028, 0.02, 0.12, 8)), armorMat);
+  yariButt.position.y = -0.74;
+  yariGroup.add(yariButt);
+  const yariCollar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.038, 0.032, 0.16, 8)), armorMat);
+  yariCollar.position.y = 1.56;
+  yariGroup.add(yariCollar);
+  const yariCrossPin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.03, 0.035, 0.16)), armorMat);
+  yariCrossPin.position.y = 1.62;
+  yariGroup.add(yariCrossPin);
+  const yariBlade = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.052, 0.48, 4)), swordEdgeMat);
+  yariBlade.scale.set(0.38, 1, 1.15);
+  yariBlade.position.y = 1.88;
+  yariGroup.add(yariBlade);
+
   const weaponMeshes: Record<WeaponId, THREE.Group> = {
     gladius: gladiusGroup,
     sica: sicaGroup,
@@ -696,6 +856,8 @@ export function createGladiatorRig(
     golok: golokGroup,
     pedang: pedangGroup,
     tombak: tombakGroup,
+    katana: katanaGroup,
+    yari: yariGroup,
   };
   let activeWeaponId: WeaponId = 'gladius';
 
@@ -782,8 +944,44 @@ export function createGladiatorRig(
 
   let activeCharacterId: CharacterId | null = null;
   let activeIsHuman: boolean | null = null;
-  let activeEra: 'rome' | 'majapahit' = 'rome';
+  let activeEra: 'rome' | 'majapahit' | 'sengoku' = 'rome';
   let characterShieldScale = 1.0;
+  let firstPersonHidden = false;
+
+  // Frame-rate independent C1-continuous second-order smoothDamp (zero-GC scalar state)
+  const jVel = {
+    hipsY: 0,
+    spinePitch: 0,
+    spineYaw: 0,
+    rShoulderX: 0,
+    rShoulderZ: 0,
+    rElbowX: 0,
+    rWristX: 0,
+    rWristZ: 0,
+    lShoulderX: 0,
+    lElbowX: 0,
+  };
+  const smoothDamp = (
+    cur: number,
+    target: number,
+    velKey: keyof typeof jVel,
+    smoothTime: number,
+    dt: number
+  ): number => {
+    const safeDt = Math.max(0.0001, Math.min(0.05, dt));
+    const st = Math.max(0.008, smoothTime);
+    const omega = 2 / st;
+    const x = omega * safeDt;
+    const exp = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+    const change = cur - target;
+    const temp = (jVel[velKey] + omega * change) * safeDt;
+    jVel[velKey] = (jVel[velKey] - omega * temp) * exp;
+    return target + (change + temp) * exp;
+  };
+  const smootherstep = (t: number): number => {
+    const c = Math.max(0, Math.min(1, t));
+    return c * c * c * (c * (c * 6 - 15) + 10);
+  };
 
   const updatePose = (
     fighter: FighterState,
@@ -813,7 +1011,58 @@ export function createGladiatorRig(
       armorMat.color.setHex(effectiveArmor);
       shirtClothMat.color.setHex(isBotJawa ? 0x2f1e15 : 0x57432f);
 
-      if (charSpec.era === 'majapahit') {
+      const bodyScale = charSpec.bodyScale ?? [1, 1, 1];
+      root.scale.set(bodyScale[0], bodyScale[1], bodyScale[2]);
+
+      if (charSpec.era === 'sengoku') {
+        const isGuardian = charSpec.id === 'samurai_guardian';
+        subligaculum.visible = false;
+        beltMesh.visible = false;
+        beltBuckle.visible = false;
+        balteusStrap.visible = false;
+        pectoralPlate.visible = false;
+        shoulderSash.visible = false;
+        rGalerus.visible = false;
+        rManica.visible = true;
+        manicaBand.visible = isGuardian;
+        ocreaMeshes.forEach((m) => (m.visible = true));
+        sandalMeshes.forEach((m) => (m.visible = true));
+
+        jarikSkirt.visible = false;
+        clothBeltDrape.visible = false;
+        jawaShirt.visible = false;
+        udengBand.visible = false;
+
+        hakamaSkirt.visible = true;
+        clothBeltSash.visible = true;
+        kusazuriGroup.visible = isGuardian;
+        katanaSayaGroup.visible = !isGuardian;
+        haoriCoatGroup.visible = !isGuardian;
+        yoroiDoGroup.visible = isGuardian;
+        sodeLeft.visible = true;
+        sodeRight.visible = true;
+
+        shirtClothMat.color.setHex(charSpec.tunicColor);
+        abdomen.material = shirtClothMat;
+        chestTorso.material = shirtClothMat;
+
+        helmetBowl.visible = isGuardian;
+        helmetBrim.visible = isGuardian;
+        facePlate.visible = isGuardian;
+        eyeSlit.visible = isGuardian;
+        crestHolder.visible = false;
+        horsehairCrest.visible = false;
+        kabutoShikoro.visible = isGuardian;
+        kabutoCrest.visible = isGuardian;
+        chonmageKnot.visible = isGuardian;
+
+        bareHead.visible = !isGuardian;
+        browRidge.visible = !isGuardian;
+        bareHair.visible = !isGuardian;
+        bareHair.material = blackHairMat;
+        tiedHairBun.visible = !isGuardian;
+        tiedHairTail.visible = !isGuardian;
+      } else if (charSpec.era === 'majapahit') {
         // 14th-15th Century Javanese Outfit & Serious Face + Tied-Back Black Hair
         subligaculum.visible = false;
         beltMesh.visible = false;
@@ -826,6 +1075,16 @@ export function createGladiatorRig(
         manicaBand.visible = false;
         ocreaMeshes.forEach((m) => (m.visible = false));
         sandalMeshes.forEach((m) => (m.visible = false));
+        hakamaSkirt.visible = false;
+        kusazuriGroup.visible = false;
+        katanaSayaGroup.visible = false;
+        haoriCoatGroup.visible = false;
+        yoroiDoGroup.visible = false;
+        sodeLeft.visible = false;
+        sodeRight.visible = false;
+        kabutoShikoro.visible = false;
+        kabutoCrest.visible = false;
+        chonmageKnot.visible = false;
 
         jarikSkirt.visible = true;
         clothBeltSash.visible = true;
@@ -876,6 +1135,16 @@ export function createGladiatorRig(
         jarikSkirt.visible = false;
         clothBeltSash.visible = false;
         clothBeltDrape.visible = false;
+        hakamaSkirt.visible = false;
+        kusazuriGroup.visible = false;
+        katanaSayaGroup.visible = false;
+        haoriCoatGroup.visible = false;
+        yoroiDoGroup.visible = false;
+        sodeLeft.visible = false;
+        sodeRight.visible = false;
+        kabutoShikoro.visible = false;
+        kabutoCrest.visible = false;
+        chonmageKnot.visible = false;
         abdomen.material = skinMat;
         chestTorso.material = skinMat;
         jawaShirt.visible = false;
@@ -904,7 +1173,8 @@ export function createGladiatorRig(
         shieldMat.needsUpdate = true;
       }
 
-      characterShieldScale = isBotVisual ? 1.0 : charSpec.shieldScale;
+      characterShieldScale = charSpec.era === 'sengoku' ? 0 : isBotVisual ? 1.0 : charSpec.shieldScale;
+      shieldMesh.visible = characterShieldScale > 0.01;
     }
 
     const weaponSpec = getWeaponSpec(fighter.weapon);
@@ -913,7 +1183,12 @@ export function createGladiatorRig(
       activeWeaponId = fighter.weapon;
       weaponMeshes[activeWeaponId].visible = true;
       slashArcMat.color.setHex(weaponSpec.slashColorHex);
-      const isSpear = weaponSpec.style === 'thrust' && (activeWeaponId === 'tombak' || activeWeaponId === 'hasta' || activeWeaponId === 'trident');
+      const isSpear =
+        weaponSpec.style === 'thrust' &&
+        (activeWeaponId === 'tombak' ||
+          activeWeaponId === 'hasta' ||
+          activeWeaponId === 'trident' ||
+          activeWeaponId === 'yari');
       weaponMount.rotation.x = isSpear ? Math.PI / 2.02 : Math.PI / 2.2;
       slashArcMesh.scale.setScalar(isSpear ? 1.24 : 1.0);
     }
@@ -922,21 +1197,45 @@ export function createGladiatorRig(
     const isShortKeris = activeWeaponId === 'keris';
     const p = getPhaseProgress(fighter);
     const speedNorm = Math.min(1, Math.abs(fighter.vx) / 5.5);
+    const localForwardSpeed = fighter.vx * facingSign;
+    const stride = Math.sin(fighter.walkDistance * 3.4) * (0.24 + speedNorm * 0.24);
+    const hipBob = Math.abs(Math.cos(fighter.walkDistance * 3.4)) * 0.036 * speedNorm;
+    const idleBreath = Math.sin(elapsed * 2.2 + (facingSign > 0 ? 0 : 1.5)) * 0.02;
+    const momentumLean = THREE.MathUtils.clamp(localForwardSpeed * 0.022, -0.14, 0.16);
 
-    const stride = Math.sin(fighter.walkDistance * 3.6) * (0.28 + speedNorm * 0.25);
-    const hipBob = Math.abs(Math.cos(fighter.walkDistance * 3.6)) * 0.045 * speedNorm;
-    const idleBreath = Math.sin(elapsed * 2.6 + (facingSign > 0 ? 0 : 1.5)) * 0.025;
+    const idleRShoulderX =
+      activeEra === 'sengoku'
+        ? -0.58
+        : isThrustWeapon
+        ? isShortKeris
+          ? -0.42
+          : -0.32
+        : -0.45;
+    const idleRShoulderZ = activeEra === 'sengoku' && activeWeaponId === 'yari' ? -0.1 : -0.22;
+    const idleRElbowX =
+      activeEra === 'sengoku'
+        ? activeWeaponId === 'yari'
+          ? -0.78
+          : -1.12
+        : isThrustWeapon
+        ? isShortKeris
+          ? -1.05
+          : -1.25
+        : -0.95;
+    const idleSpineYaw = activeEra === 'sengoku' ? (activeWeaponId === 'katana' ? -0.14 : -0.1) : -0.25;
 
-    let targetHipsY = 0.98 + hipBob + idleBreath;
-    let targetSpinePitch = 0.08 + speedNorm * 0.12;
-    let targetSpineYaw = -0.25;
-    let targetRShoulderX = isThrustWeapon ? (isShortKeris ? -0.42 : -0.32) : -0.45;
-    let targetRShoulderZ = -0.22;
-    let targetRElbowX = isThrustWeapon ? (isShortKeris ? -1.05 : -1.25) : -0.95;
+    let targetHipsY = 0.98 + hipBob + idleBreath - speedNorm * 0.025;
+    let targetSpinePitch = 0.08 + momentumLean + Math.sin(elapsed * 2.2) * 0.015;
+    let targetSpineYaw = idleSpineYaw + Math.sin(fighter.walkDistance * 3.4) * 0.045 * speedNorm;
+    let targetRShoulderX = idleRShoulderX + Math.sin(elapsed * 2.2) * 0.022;
+    let targetRShoulderZ = idleRShoulderZ;
+    let targetRElbowX = idleRElbowX;
     let targetRWristX = isThrustWeapon ? 0.05 : 0.15;
     let targetRWristZ = 0;
-    let targetLShoulderX = -0.5;
-    let targetLElbowX = -0.85;
+    let targetLShoulderX =
+      activeEra === 'sengoku' ? (activeWeaponId === 'yari' ? -0.76 : -0.68) : -0.5;
+    let targetLElbowX =
+      activeEra === 'sengoku' ? (activeWeaponId === 'yari' ? -0.72 : -1.05) : -0.85;
     let targetShieldScale = 0.84 * characterShieldScale;
     let targetSlashOpacity = 0;
 
@@ -949,45 +1248,69 @@ export function createGladiatorRig(
     }
 
     const isHeavy = fighter.attackKind === 'heavy';
+    const isBackhand = !isThrustWeapon && !isHeavy && fighter.comboStep === 1;
     const atkDir = fighter.attackDirection ?? 'mid';
     const guardDir = fighter.guardDirection ?? 'mid';
     const heavyWindupBoost = isHeavy ? 1.24 : 1.0;
 
     if (fighter.phase === 'WINDUP') {
-      const w = Math.sin(p * Math.PI * 0.5);
-      const dirShoulderShift = atkDir === 'high' ? -0.45 : atkDir === 'low' ? 0.52 : 0;
+      const w = smootherstep(p);
+      const dirShoulderShift = atkDir === 'high' ? -0.42 : atkDir === 'low' ? 0.48 : 0;
       const dirPitchShift = atkDir === 'high' ? -0.14 : atkDir === 'low' ? 0.18 : 0;
-      targetHipsY = atkDir === 'low' ? 0.84 : 0.93;
+      targetHipsY = THREE.MathUtils.lerp(0.98, atkDir === 'low' ? 0.84 : 0.93, w);
       if (isThrustWeapon) {
-        targetSpinePitch = (-0.06 * heavyWindupBoost + dirPitchShift) * w;
-        targetSpineYaw = -0.62 * heavyWindupBoost * w;
-        targetRShoulderX = THREE.MathUtils.lerp(-0.32, (isShortKeris ? 0.42 : 0.58) + dirShoulderShift, w);
-        targetRShoulderZ = -0.34 * heavyWindupBoost * w;
-        targetRElbowX = THREE.MathUtils.lerp(-1.25, -1.55, w);
-        targetRWristX = -0.15;
+        targetSpinePitch = THREE.MathUtils.lerp(0.08, -0.06 * heavyWindupBoost + dirPitchShift, w);
+        targetSpineYaw = THREE.MathUtils.lerp(idleSpineYaw, -0.62 * heavyWindupBoost, w);
+        targetRShoulderX = THREE.MathUtils.lerp(
+          idleRShoulderX,
+          (isShortKeris ? 0.42 : 0.58) + dirShoulderShift,
+          w
+        );
+        targetRShoulderZ = THREE.MathUtils.lerp(idleRShoulderZ, -0.34 * heavyWindupBoost, w);
+        targetRElbowX = THREE.MathUtils.lerp(idleRElbowX, -1.55, w);
+        targetRWristX = THREE.MathUtils.lerp(0.05, -0.15, w);
+      } else if (isBackhand) {
+        targetSpinePitch = THREE.MathUtils.lerp(0.08, -0.04 + dirPitchShift, w);
+        targetSpineYaw = THREE.MathUtils.lerp(idleSpineYaw, 0.54, w);
+        targetRShoulderX = THREE.MathUtils.lerp(idleRShoulderX, -1.45 + dirShoulderShift, w);
+        targetRShoulderZ = THREE.MathUtils.lerp(idleRShoulderZ, 0.48, w);
+        targetRElbowX = THREE.MathUtils.lerp(idleRElbowX, -1.18, w);
+        targetRWristX = -0.2;
       } else {
-        targetSpinePitch = (-0.1 * heavyWindupBoost + dirPitchShift) * w;
-        targetSpineYaw = -0.68 * heavyWindupBoost * w;
-        targetRShoulderX = (-2.25 * heavyWindupBoost + dirShoulderShift) * w - 0.3;
-        targetRShoulderZ = -0.52 * heavyWindupBoost * w;
-        targetRElbowX = -1.1;
+        targetSpinePitch = THREE.MathUtils.lerp(0.08, -0.1 * heavyWindupBoost + dirPitchShift, w);
+        targetSpineYaw = THREE.MathUtils.lerp(idleSpineYaw, -0.68 * heavyWindupBoost, w);
+        targetRShoulderX = THREE.MathUtils.lerp(
+          idleRShoulderX,
+          -2.25 * heavyWindupBoost + dirShoulderShift - 0.2,
+          w
+        );
+        targetRShoulderZ = THREE.MathUtils.lerp(idleRShoulderZ, -0.52 * heavyWindupBoost, w);
+        targetRElbowX = THREE.MathUtils.lerp(idleRElbowX, -1.1, w);
         targetRWristX = -0.25;
       }
       swordEdgeMat.emissiveIntensity =
         (activeEra === 'majapahit' ? 0.2 + w * 0.34 : 0.28 + w * 0.92) * (isHeavy ? 1.45 : 1.0);
     } else if (fighter.phase === 'ACTIVE') {
-      const swingCurve = 1 - Math.pow(1 - p, 3);
+      const swingCurve = smootherstep(p);
       const dirActivePitch = atkDir === 'high' ? -0.36 : atkDir === 'low' ? 0.46 : 0;
-      targetHipsY = atkDir === 'low' ? 0.78 : 0.91;
+      targetHipsY = atkDir === 'low' ? 0.79 : 0.9;
       slashArcMesh.position.y = atkDir === 'high' ? 0.82 : atkDir === 'low' ? 0.24 : 0.56;
       if (isThrustWeapon) {
-        targetSpinePitch = 0.28 + (atkDir === 'low' ? 0.18 : atkDir === 'high' ? -0.16 : 0);
+        targetSpinePitch = 0.26 + (atkDir === 'low' ? 0.18 : atkDir === 'high' ? -0.16 : 0);
         targetSpineYaw = THREE.MathUtils.lerp(-0.58, 0.48, swingCurve);
         targetRShoulderX = THREE.MathUtils.lerp(0.58, -1.42 + dirActivePitch, swingCurve);
         targetRShoulderZ = THREE.MathUtils.lerp(-0.3, 0.05, swingCurve);
         targetRElbowX = THREE.MathUtils.lerp(-1.55, -0.06, swingCurve);
         targetRWristX = THREE.MathUtils.lerp(-0.15, 0.14, swingCurve);
         slashArcMesh.rotation.z = THREE.MathUtils.lerp(0.28, -0.12, swingCurve);
+      } else if (isBackhand) {
+        targetSpinePitch = 0.22 + (atkDir === 'low' ? 0.16 : atkDir === 'high' ? -0.12 : 0);
+        targetSpineYaw = THREE.MathUtils.lerp(0.54, -0.62, swingCurve);
+        targetRShoulderX = THREE.MathUtils.lerp(-1.45 + dirActivePitch, 0.52 + dirActivePitch * 0.5, swingCurve);
+        targetRShoulderZ = THREE.MathUtils.lerp(0.48, -0.42, swingCurve);
+        targetRElbowX = THREE.MathUtils.lerp(-1.18, -0.22, swingCurve);
+        targetRWristX = THREE.MathUtils.lerp(-0.2, 0.36, swingCurve);
+        slashArcMesh.rotation.z = THREE.MathUtils.lerp(-0.45, 0.65, swingCurve);
       } else {
         targetSpinePitch = 0.26 + (atkDir === 'low' ? 0.2 : atkDir === 'high' ? -0.14 : 0);
         targetSpineYaw = THREE.MathUtils.lerp(-0.68, 0.76, swingCurve);
@@ -1004,21 +1327,24 @@ export function createGladiatorRig(
       }
       targetSlashOpacity =
         Math.sin(p * Math.PI) *
-        (activeEra === 'majapahit' ? 0.44 : 0.74) *
+        (activeEra === 'majapahit' ? 0.44 : 0.78) *
         (isHeavy ? 1.25 : 1.0);
       swordEdgeMat.emissiveIntensity = (activeEra === 'majapahit' ? 0.38 : 0.98) * (isHeavy ? 1.35 : 1.0);
     } else if (fighter.phase === 'RECOVERY') {
-      const rec = p;
-      targetSpinePitch = THREE.MathUtils.lerp(0.24, 0.08, rec);
-      targetSpineYaw = THREE.MathUtils.lerp(0.6, -0.25, rec);
+      const rec = smootherstep(p);
+      targetHipsY = THREE.MathUtils.lerp(0.91, 0.98, rec);
+      targetSpinePitch = THREE.MathUtils.lerp(0.24, 0.08 + momentumLean, rec);
+      targetSpineYaw = THREE.MathUtils.lerp(isBackhand ? -0.55 : 0.6, idleSpineYaw, rec);
       if (isThrustWeapon) {
-        targetRShoulderX = THREE.MathUtils.lerp(-1.35, -0.32, rec);
-        targetRElbowX = THREE.MathUtils.lerp(-0.1, -1.25, rec);
+        targetRShoulderX = THREE.MathUtils.lerp(-1.35, idleRShoulderX, rec);
+        targetRShoulderZ = THREE.MathUtils.lerp(0.05, idleRShoulderZ, rec);
+        targetRElbowX = THREE.MathUtils.lerp(-0.1, idleRElbowX, rec);
       } else {
-        targetRShoulderX = THREE.MathUtils.lerp(0.55, -0.45, rec);
-        targetRElbowX = THREE.MathUtils.lerp(-0.2, -0.95, rec);
+        targetRShoulderX = THREE.MathUtils.lerp(0.55, idleRShoulderX, rec);
+        targetRShoulderZ = THREE.MathUtils.lerp(isBackhand ? -0.38 : 0.24, idleRShoulderZ, rec);
+        targetRElbowX = THREE.MathUtils.lerp(-0.2, idleRElbowX, rec);
       }
-      targetSlashOpacity = (1 - rec) * 0.18;
+      targetSlashOpacity = (1 - rec) * 0.2;
       swordEdgeMat.emissiveIntensity = 0.14;
     } else if (fighter.phase === 'STUNNED') {
       const recoil = Math.sin(p * Math.PI);
@@ -1038,15 +1364,25 @@ export function createGladiatorRig(
     } else if (fighter.isGuarding) {
       targetHipsY = guardDir === 'low' ? 0.82 : guardDir === 'high' ? 0.96 : 0.92;
       targetSpinePitch = guardDir === 'low' ? 0.26 : guardDir === 'high' ? -0.02 : 0.12;
-      targetSpineYaw = 0.42;
-      targetLShoulderX = guardDir === 'high' ? -1.48 : guardDir === 'low' ? -0.78 : -1.1;
-      targetLElbowX = guardDir === 'high' ? -0.42 : guardDir === 'low' ? -0.82 : -0.58;
-      targetRShoulderX = -0.78;
-      targetRElbowX = -1.25;
+      targetSpineYaw = activeEra === 'sengoku' ? -0.18 : 0.42;
+      if (activeEra === 'sengoku') {
+        // Two-handed blade parry (uke-nagashi) / Yari shaft cross-deflect (no shield)
+        targetLShoulderX = guardDir === 'high' ? -1.28 : -0.92;
+        targetLElbowX = -0.88;
+        targetRShoulderX = guardDir === 'high' ? -1.35 : guardDir === 'low' ? -0.48 : -0.95;
+        targetRShoulderZ = 0.36;
+        targetRElbowX = -1.1;
+        targetRWristZ = 0.65;
+      } else {
+        targetLShoulderX = guardDir === 'high' ? -1.48 : guardDir === 'low' ? -0.78 : -1.1;
+        targetLElbowX = guardDir === 'high' ? -0.42 : guardDir === 'low' ? -0.82 : -0.58;
+        targetRShoulderX = -0.78;
+        targetRElbowX = -1.25;
+      }
       targetShieldScale = 1.05 * characterShieldScale;
       shieldMesh.rotation.x = THREE.MathUtils.damp(shieldMesh.rotation.x, 1.48, 18, dt);
       shieldMesh.rotation.y = THREE.MathUtils.damp(shieldMesh.rotation.y, 0.05, 18, dt);
-      swordEdgeMat.emissiveIntensity = 0.14;
+      swordEdgeMat.emissiveIntensity = activeEra === 'sengoku' ? 0.28 : 0.14;
     } else {
       slashArcMesh.position.y = 0.56;
       shieldMesh.rotation.x = THREE.MathUtils.damp(shieldMesh.rotation.x, 0.78, 16, dt);
@@ -1054,26 +1390,30 @@ export function createGladiatorRig(
       swordEdgeMat.emissiveIntensity = 0.1;
     }
 
-    const poseLambda = fighter.phase === 'ACTIVE' ? 42 : fighter.phase === 'WINDUP' ? 28 : 16;
+    const bodySmooth = fighter.phase === 'ACTIVE' ? 0.042 : fighter.phase === 'WINDUP' ? 0.065 : 0.1;
+    const armSmooth = fighter.phase === 'ACTIVE' ? 0.032 : fighter.phase === 'WINDUP' ? 0.055 : 0.095;
 
-    hips.position.y = THREE.MathUtils.damp(hips.position.y, targetHipsY, poseLambda, dt);
-    spine.rotation.x = THREE.MathUtils.damp(spine.rotation.x, targetSpinePitch, poseLambda, dt);
-    spine.rotation.y = THREE.MathUtils.damp(spine.rotation.y, targetSpineYaw, poseLambda, dt);
+    hips.position.y = smoothDamp(hips.position.y, targetHipsY, 'hipsY', bodySmooth, dt);
+    spine.rotation.x = smoothDamp(spine.rotation.x, targetSpinePitch, 'spinePitch', bodySmooth, dt);
+    spine.rotation.y = smoothDamp(spine.rotation.y, targetSpineYaw, 'spineYaw', bodySmooth, dt);
+    const targetNeckYaw =
+      fighter.phase === 'KO' || fighter.phase === 'STUNNED' ? 0 : -spine.rotation.y * 0.92;
+    neck.rotation.y = THREE.MathUtils.damp(neck.rotation.y, targetNeckYaw, 20, dt);
 
-    rShoulder.rotation.x = THREE.MathUtils.damp(rShoulder.rotation.x, targetRShoulderX, poseLambda, dt);
-    rShoulder.rotation.z = THREE.MathUtils.damp(rShoulder.rotation.z, targetRShoulderZ, poseLambda, dt);
-    rElbow.rotation.x = THREE.MathUtils.damp(rElbow.rotation.x, targetRElbowX, poseLambda, dt);
-    rWrist.rotation.x = THREE.MathUtils.damp(rWrist.rotation.x, targetRWristX, poseLambda, dt);
-    rWrist.rotation.z = THREE.MathUtils.damp(rWrist.rotation.z, targetRWristZ, poseLambda, dt);
+    rShoulder.rotation.x = smoothDamp(rShoulder.rotation.x, targetRShoulderX, 'rShoulderX', armSmooth, dt);
+    rShoulder.rotation.z = smoothDamp(rShoulder.rotation.z, targetRShoulderZ, 'rShoulderZ', armSmooth, dt);
+    rElbow.rotation.x = smoothDamp(rElbow.rotation.x, targetRElbowX, 'rElbowX', armSmooth, dt);
+    rWrist.rotation.x = smoothDamp(rWrist.rotation.x, targetRWristX, 'rWristX', armSmooth, dt);
+    rWrist.rotation.z = smoothDamp(rWrist.rotation.z, targetRWristZ, 'rWristZ', armSmooth, dt);
 
-    lShoulder.rotation.x = THREE.MathUtils.damp(lShoulder.rotation.x, targetLShoulderX, 18, dt);
-    lElbow.rotation.x = THREE.MathUtils.damp(lElbow.rotation.x, targetLElbowX, 18, dt);
+    lShoulder.rotation.x = smoothDamp(lShoulder.rotation.x, targetLShoulderX, 'lShoulderX', 0.085, dt);
+    lElbow.rotation.x = smoothDamp(lElbow.rotation.x, targetLElbowX, 'lElbowX', 0.085, dt);
 
-    const baseStanceAngle = fighter.phase === 'ACTIVE' ? 0.38 : 0.14;
-    leftLeg.thigh.rotation.x = THREE.MathUtils.damp(leftLeg.thigh.rotation.x, -baseStanceAngle + stride, 16, dt);
-    rightLeg.thigh.rotation.x = THREE.MathUtils.damp(rightLeg.thigh.rotation.x, baseStanceAngle - stride, 16, dt);
-    leftLeg.knee.rotation.x = THREE.MathUtils.damp(leftLeg.knee.rotation.x, 0.28 + Math.max(0, -stride) * 0.6, 16, dt);
-    rightLeg.knee.rotation.x = THREE.MathUtils.damp(rightLeg.knee.rotation.x, 0.24 + Math.max(0, stride) * 0.6, 16, dt);
+    const baseStanceAngle = fighter.phase === 'ACTIVE' ? 0.36 : fighter.phase === 'WINDUP' ? 0.24 : 0.15;
+    leftLeg.thigh.rotation.x = THREE.MathUtils.damp(leftLeg.thigh.rotation.x, -baseStanceAngle + stride, 18, dt);
+    rightLeg.thigh.rotation.x = THREE.MathUtils.damp(rightLeg.thigh.rotation.x, baseStanceAngle - stride, 18, dt);
+    leftLeg.knee.rotation.x = THREE.MathUtils.damp(leftLeg.knee.rotation.x, 0.28 + Math.max(0, -stride) * 0.55, 18, dt);
+    rightLeg.knee.rotation.x = THREE.MathUtils.damp(rightLeg.knee.rotation.x, 0.24 + Math.max(0, stride) * 0.55, 18, dt);
 
     const sScale = THREE.MathUtils.damp(shieldMesh.scale.x, targetShieldScale, 20, dt);
     shieldMesh.scale.set(sScale, sScale, sScale);
@@ -1081,14 +1421,17 @@ export function createGladiatorRig(
 
     if (fighter.hitFlashTimer > 0) {
       armorMat.emissive.setHex(0xffe0a0);
-      armorMat.emissiveIntensity = 1.1;
+      armorMat.emissiveIntensity = 1.15;
       skinMat.emissive.setHex(0xffffff);
       skinMat.emissiveIntensity = 0.7;
+      swordEdgeMat.emissive.setHex(0xffd27d);
+      swordEdgeMat.emissiveIntensity = 1.3;
     } else {
       armorMat.emissive.setHex(0x000000);
       armorMat.emissiveIntensity = 0;
       skinMat.emissive.setHex(0x000000);
       skinMat.emissiveIntensity = 0;
+      swordEdgeMat.emissive.setHex(0x3b2a14);
     }
 
     root.position.x = fighter.x;
@@ -1135,6 +1478,11 @@ export function createGladiatorRig(
     armorMat,
     coreMat,
     updatePose,
+    setFirstPersonHidden: (hidden: boolean) => {
+      if (firstPersonHidden === hidden) return;
+      firstPersonHidden = hidden;
+      hips.visible = !hidden;
+    },
     setShadowsEnabled: (enabled: boolean) => {
       for (let i = 0; i < shadowMeshes.length; i++) {
         shadowMeshes[i].castShadow = enabled;

@@ -6,6 +6,7 @@ import {
   type DifficultyId,
   type DuelMode,
 } from '../game/combatEngine';
+import { type CameraPerspective } from '../game/arenaScene';
 import { getLocationSpec, LOCATION_LIST, type LocationId } from '../game/locations';
 import { type TransportMode, type WsConnectionStatus } from '../game/multiplayerClient';
 import {
@@ -36,6 +37,8 @@ interface TitleOverlayProps {
   onSelectCharacter: (character: CharacterId) => void;
   selectedWeapon: WeaponId;
   onSelectWeapon: (weapon: WeaponId) => void;
+  perspective: CameraPerspective;
+  onTogglePerspective: () => void;
   visionEnabled: boolean;
   onToggleVision: () => void;
   graphicsQuality: GraphicsQualityId;
@@ -72,6 +75,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onSelectCharacter,
   selectedWeapon,
   onSelectWeapon,
+  perspective,
+  onTogglePerspective,
   visionEnabled,
   onToggleVision,
   graphicsQuality,
@@ -107,6 +112,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   const effectiveRange = (activeWeapon.strikeRange + activeChar.rangeBonus).toFixed(2);
   const speedPct = Math.round(activeChar.moveSpeedMult * 100);
   const isMajapahit = activeLoc.era === 'majapahit';
+  const isSengoku = activeLoc.era === 'sengoku';
   const lvlInfo = computeLevelFromXp(playerProfile.totalXp);
   const rankSpec = getRankTierForRating(playerProfile.rating);
 
@@ -227,7 +233,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                   {activeLoc.shortName}
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Pindah tempat">
+              <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Pindah tempat">
                 {LOCATION_LIST.map((loc) => {
                   const isSelected = loc.id === selectedLocation;
                   return (
@@ -243,14 +249,23 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                           : 'bg-[#170f08]/90 border-amber-900/65 text-amber-200/85 hover:border-amber-500/75 hover:text-amber-50'
                       }`}
                     >
-                      <div className="flex items-center gap-1 min-w-0 w-full">
-                        <LocationIcon location={loc.id} className="w-3.5 h-3.5 shrink-0" />
-                        <span className="font-display text-[11px] font-bold truncate">
-                          {loc.shortName}
+                      <div className="flex items-center justify-between gap-1 min-w-0 w-full">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <LocationIcon location={loc.id} className="w-3.5 h-3.5 shrink-0" />
+                          <span className="font-display text-[11px] font-bold truncate">
+                            {loc.shortName}
+                          </span>
+                        </div>
+                        <span className="text-[9px] font-mono-num text-amber-400/80 shrink-0">
+                          [{loc.hotkey}]
                         </span>
                       </div>
                       <span className="text-[9px] text-amber-200/70 truncate w-full mt-0.5">
-                        {loc.era === 'rome' ? 'Roma 80 M' : 'Majapahit'}
+                        {loc.era === 'rome'
+                          ? 'Roma 80 M'
+                          : loc.era === 'majapahit'
+                          ? 'Majapahit'
+                          : 'Sengoku'}
                       </span>
                     </button>
                   );
@@ -262,7 +277,11 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             <div className="mb-2.5 max-w-[396px]">
               <div className="flex items-baseline justify-between mb-1">
                 <span className="text-[11px] font-mono-num uppercase tracking-wider text-amber-300 font-semibold">
-                  {isMajapahit ? 'Pilih Tokoh Jawa' : 'Pilih Gladiator (Keahlian)'}
+                  {isSengoku
+                    ? 'Pilih Samurai'
+                    : isMajapahit
+                    ? 'Pilih Tokoh Jawa'
+                    : 'Pilih Gladiator (Keahlian)'}
                 </span>
                 <span className="text-[11px] font-mono-num text-amber-200/85">
                   {activeChar.titleLabel}
@@ -304,7 +323,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             <div className="mb-2.5 max-w-[396px]">
               <div className="flex items-baseline justify-between mb-1">
                 <span className="text-[11px] font-mono-num uppercase tracking-wider text-amber-300 font-semibold">
-                  Pilih Senjata [1–4]
+                  Pilih Senjata [1–{weapons.length}]
                 </span>
                 <span className="text-[11px] font-mono-num text-amber-200/80">
                   {activeWeapon.roleLabel}
@@ -455,40 +474,57 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           </div>
         )}
 
-        {/* Compact Graphics Quality Selector */}
+        {/* Compact Camera Perspective + Graphics Quality Row */}
         <div className="mt-2 max-w-[396px] flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-[#140d07]/85 border border-amber-900/50">
-          <span className="text-[10px] font-mono-num uppercase tracking-wider text-amber-300/90 shrink-0">
-            Grafis 3D
-          </span>
-          <div className="grid grid-cols-3 gap-1" role="group" aria-label="Kualitas grafis">
-            {GRAPHICS_QUALITY_LIST.map((q) => {
-              const active = q.id === graphicsQuality;
-              return (
-                <button
-                  key={q.id}
-                  type="button"
-                  data-quality={q.id}
-                  aria-pressed={active}
-                  onClick={() => onSelectGraphicsQuality(q.id)}
-                  className={`px-2 py-0.5 rounded text-[10px] font-mono-num font-semibold transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-amber-500 text-stone-950'
-                      : 'bg-[#1f140b] text-amber-200/80 hover:text-amber-50'
-                  }`}
-                >
-                  {q.label}
-                </button>
-              );
-            })}
+          <button
+            type="button"
+            data-testid="title-perspective-btn"
+            onClick={onTogglePerspective}
+            aria-pressed={perspective === 'fpp'}
+            title="Ganti sudut pandang duel [V]"
+            className={`px-2 py-0.5 rounded text-[10px] font-mono-num font-bold border transition-colors cursor-pointer shrink-0 ${
+              perspective === 'fpp'
+                ? 'bg-cyan-500 text-slate-950 border-cyan-300'
+                : 'bg-[#1f140b] text-amber-200 border-amber-700/70 hover:border-amber-400'
+            }`}
+          >
+            Kamera: {perspective === 'fpp' ? 'FPP' : '3PP'} [V]
+          </button>
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-[10px] font-mono-num uppercase tracking-wider text-amber-300/90 shrink-0">
+              Grafis
+            </span>
+            <div className="grid grid-cols-3 gap-1" role="group" aria-label="Kualitas grafis">
+              {GRAPHICS_QUALITY_LIST.map((q) => {
+                const active = q.id === graphicsQuality;
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    data-quality={q.id}
+                    aria-pressed={active}
+                    onClick={() => onSelectGraphicsQuality(q.id)}
+                    className={`px-2 py-0.5 rounded text-[10px] font-mono-num font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-amber-500 text-stone-950'
+                        : 'bg-[#1f140b] text-amber-200/80 hover:text-amber-50'
+                    }`}
+                  >
+                    {q.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>
 
       {/* High-Contrast Control Hint */}
       <div className="self-start text-xs text-amber-100 bg-[#140d07]/80 px-3 py-1.5 rounded-md tracking-wide">
-        <span>L Pindah Tempat</span>
+        <span>V Kamera FPP/3PP</span>
         <span className="mx-2 text-amber-500/70">·</span>
-        <span>1–4 Senjata</span>
+        <span>L Pindah Tempat</span>
         <span className="mx-2 text-amber-500/70">·</span>
         <span>A / D Move</span>
         <span className="mx-2 text-amber-500/70">·</span>

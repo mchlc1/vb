@@ -203,7 +203,7 @@ export const MultiplayerLobbyPanel: React.FC<MultiplayerLobbyPanelProps> = ({
               {activeLoc.shortName}
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Pilih arena multiplayer">
+          <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Pilih arena multiplayer">
             {LOCATION_LIST.map((loc) => {
               const active = loc.id === room.location;
               return (
@@ -260,7 +260,7 @@ export const MultiplayerLobbyPanel: React.FC<MultiplayerLobbyPanelProps> = ({
           <div className="text-[11px] font-mono-num uppercase tracking-wider text-amber-300 font-semibold mb-1">
             Senjata Kamu
           </div>
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className={`grid gap-1.5 ${weapons.length <= 2 ? 'grid-cols-2' : 'grid-cols-4'}`}>
             {weapons.map((w) => {
               const active = w.id === (meInfo?.weapon ?? selectedWeapon);
               return (

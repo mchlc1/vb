@@ -18,6 +18,11 @@ export interface ProceduralTextureSet {
   jarikMap: THREE.CanvasTexture;
   tamengMap: THREE.CanvasTexture;
   thatchMap: THREE.CanvasTexture;
+  // Sengoku Era Japanese Bamboo Forest Textures
+  bambooMudFloorMap: THREE.CanvasTexture;
+  bambooMudBump: THREE.CanvasTexture;
+  bambooBarkMap: THREE.CanvasTexture;
+  mossStoneMap: THREE.CanvasTexture;
   setAnisotropy: (anisotropy: number) => void;
   dispose: () => void;
 }
@@ -435,6 +440,103 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   thatchMap.repeat.set(3, 3);
   thatchMap.anisotropy = maxAnisotropy;
 
+  // 15. Sengoku Post-Rain Wet Muddy Clearing Floor + Wet Fallen Leaves
+  const sengokuMudCanvas = document.createElement('canvas');
+  sengokuMudCanvas.width = 1024;
+  sengokuMudCanvas.height = 1024;
+  const smCtx = sengokuMudCanvas.getContext('2d')!;
+  const smGrad = smCtx.createRadialGradient(512, 512, 40, 512, 512, 512);
+  smGrad.addColorStop(0, '#4d3a29');
+  smGrad.addColorStop(0.55, '#3e2f21');
+  smGrad.addColorStop(0.86, '#30281c');
+  smGrad.addColorStop(1, '#232418');
+  smCtx.fillStyle = smGrad;
+  smCtx.fillRect(0, 0, 1024, 1024);
+
+  // Subtle wet mud ripples & soil grain
+  for (let i = 0; i < 4200; i++) {
+    const x = Math.abs((Math.sin(i * 31.73) * 43758.5453) % 1) * 1024;
+    const y = Math.abs((Math.sin(i * 63.19) * 43758.5453) % 1) * 1024;
+    smCtx.fillStyle = i % 4 === 0 ? 'rgba(66, 80, 44, 0.16)' : 'rgba(22, 16, 10, 0.22)';
+    smCtx.fillRect(x, y, 3, 2);
+  }
+  // Scattered wet fallen bamboo leaves pressed into damp mud
+  for (let i = 0; i < 950; i++) {
+    const lx = Math.abs((Math.sin(i * 17.81) * 43758.5453) % 1) * 1024;
+    const ly = Math.abs((Math.sin(i * 89.43) * 43758.5453) % 1) * 1024;
+    const ang = (i % 12) * 0.52;
+    smCtx.save();
+    smCtx.translate(lx, ly);
+    smCtx.rotate(ang);
+    smCtx.fillStyle = i % 3 === 0 ? 'rgba(92, 74, 42, 0.45)' : 'rgba(54, 62, 34, 0.42)';
+    smCtx.fillRect(-7, -1.5, 14, 3);
+    smCtx.restore();
+  }
+  const bambooMudFloorMap = new THREE.CanvasTexture(sengokuMudCanvas);
+  bambooMudFloorMap.colorSpace = THREE.SRGBColorSpace;
+  bambooMudFloorMap.anisotropy = maxAnisotropy;
+
+  // 16. Sengoku Wet Mud Bump Map (Linear space)
+  const smBumpCanvas = document.createElement('canvas');
+  smBumpCanvas.width = 512;
+  smBumpCanvas.height = 512;
+  const smbCtx = smBumpCanvas.getContext('2d')!;
+  smbCtx.fillStyle = '#7e7e7e';
+  smbCtx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 3600; i++) {
+    const px = Math.abs((Math.sin(i * 29.41) * 43758.5453) % 1) * 512;
+    const py = Math.abs((Math.sin(i * 74.11) * 43758.5453) % 1) * 512;
+    smbCtx.fillStyle = i % 2 === 0 ? '#a4a4a4' : '#585858';
+    smbCtx.fillRect(px, py, 3, 2);
+  }
+  const bambooMudBump = new THREE.CanvasTexture(smBumpCanvas);
+  bambooMudBump.colorSpace = THREE.NoColorSpace;
+  bambooMudBump.wrapS = THREE.RepeatWrapping;
+  bambooMudBump.wrapT = THREE.RepeatWrapping;
+  bambooMudBump.repeat.set(3, 3);
+  bambooMudBump.anisotropy = maxAnisotropy;
+
+  // 17. Segmented Bamboo Culm Bark Texture (vertical fibers + node rings)
+  const bambooCanvas = document.createElement('canvas');
+  bambooCanvas.width = 256;
+  bambooCanvas.height = 512;
+  const bmCtx = bambooCanvas.getContext('2d')!;
+  bmCtx.fillStyle = '#5c7538';
+  bmCtx.fillRect(0, 0, 256, 512);
+  for (let x = 0; x < 256; x += 4) {
+    bmCtx.fillStyle = x % 8 === 0 ? 'rgba(130, 152, 74, 0.22)' : 'rgba(34, 48, 20, 0.18)';
+    bmCtx.fillRect(x, 0, 2, 512);
+  }
+  for (let y = 48; y < 512; y += 96) {
+    bmCtx.fillStyle = '#2d3b1b';
+    bmCtx.fillRect(0, y - 3, 256, 6);
+    bmCtx.fillStyle = '#8fa35a';
+    bmCtx.fillRect(0, y + 3, 256, 4);
+  }
+  const bambooBarkMap = new THREE.CanvasTexture(bambooCanvas);
+  bambooBarkMap.colorSpace = THREE.SRGBColorSpace;
+  bambooBarkMap.wrapS = THREE.RepeatWrapping;
+  bambooBarkMap.wrapT = THREE.RepeatWrapping;
+  bambooBarkMap.repeat.set(1, 3);
+  bambooBarkMap.anisotropy = maxAnisotropy;
+
+  // 18. Mossy Wet Stone Footpath Texture (Tobi-ishi / Shrine Flagstones)
+  const mossCanvas = document.createElement('canvas');
+  mossCanvas.width = 256;
+  mossCanvas.height = 256;
+  const msCtx = mossCanvas.getContext('2d')!;
+  msCtx.fillStyle = '#555852';
+  msCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 900; i++) {
+    const sx = Math.abs((Math.sin(i * 15.2) * 43758.5453) % 1) * 256;
+    const sy = Math.abs((Math.sin(i * 47.9) * 43758.5453) % 1) * 256;
+    msCtx.fillStyle = i % 3 === 0 ? 'rgba(68, 92, 42, 0.42)' : 'rgba(42, 44, 40, 0.28)';
+    msCtx.fillRect(sx, sy, 5, 4);
+  }
+  const mossStoneMap = new THREE.CanvasTexture(mossCanvas);
+  mossStoneMap.colorSpace = THREE.SRGBColorSpace;
+  mossStoneMap.anisotropy = maxAnisotropy;
+
   return {
     arenaFloorMap,
     arenaFloorBump,
@@ -452,6 +554,10 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     jarikMap,
     tamengMap,
     thatchMap,
+    bambooMudFloorMap,
+    bambooMudBump,
+    bambooBarkMap,
+    mossStoneMap,
     setAnisotropy: (anisotropy: number) => {
       const clamped = Math.max(1, Math.min(maxAnisotropy, Math.floor(anisotropy)));
       const anisoMaps = [
@@ -467,6 +573,10 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
         jarikMap,
         tamengMap,
         thatchMap,
+        bambooMudFloorMap,
+        bambooMudBump,
+        bambooBarkMap,
+        mossStoneMap,
       ];
       for (const tex of anisoMaps) {
         if (tex.anisotropy !== clamped) {
@@ -492,6 +602,10 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       jarikMap.dispose();
       tamengMap.dispose();
       thatchMap.dispose();
+      bambooMudFloorMap.dispose();
+      bambooMudBump.dispose();
+      bambooBarkMap.dispose();
+      mossStoneMap.dispose();
     },
   };
 }

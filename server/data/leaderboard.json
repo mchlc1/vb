@@ -1,0 +1,41 @@
+[
+  {
+    "profileId": "8e1d52fa-67f0-4fbb-9e69-8578b36e1677",
+    "displayName": "Petarung-11",
+    "rating": 1028,
+    "level": 3,
+    "rankLabel": "Perunggu",
+    "wins": 3,
+    "losses": 0,
+    "totalXp": 382,
+    "favoriteCharacter": "murmillo",
+    "favoriteWeapon": "gladius",
+    "updatedAt": 1796746671343
+  },
+  {
+    "profileId": "0f9a9c64-5178-43ab-90a8-7fc8332c61c8",
+    "displayName": "Petarung-51",
+    "rating": 994,
+    "level": 1,
+    "rankLabel": "Perunggu",
+    "wins": 0,
+    "losses": 1,
+    "totalXp": 34,
+    "favoriteCharacter": "samurai_ronin",
+    "favoriteWeapon": "katana",
+    "updatedAt": 1796746588721
+  },
+  {
+    "profileId": "9fb318e9-66d4-4f70-9603-be572f73b9ca",
+    "displayName": "Petarung-85",
+    "rating": 994,
+    "level": 1,
+    "rankLabel": "Perunggu",
+    "wins": 0,
+    "losses": 1,
+    "totalXp": 34,
+    "favoriteCharacter": "samurai_ronin",
+    "favoriteWeapon": "katana",
+    "updatedAt": 1796747305257
+  }
+]

@@ -20,7 +20,9 @@ const VALID_CHARS = new Set<string>([
   'jawa_pengembara',
   'jawa_prajurit',
   'jawa_pandai',
-  'jawa_bangsawan',
+  'jawa_pengawal',
+  'samurai_ronin',
+  'samurai_guardian',
 ]);
 
 const VALID_WEAPONS = new Set<string>([
@@ -32,6 +34,8 @@ const VALID_WEAPONS = new Set<string>([
   'golok',
   'pedang',
   'tombak',
+  'katana',
+  'yari',
 ]);
 
 export interface LeaderboardSyncPayload {

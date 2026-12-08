@@ -1,11 +1,15 @@
-export type LocationId = 'colosseum' | 'majapahit_kotaraja' | 'majapahit_desa';
+export type LocationId =
+  | 'colosseum'
+  | 'majapahit_kotaraja'
+  | 'majapahit_desa'
+  | 'sengoku_bamboo';
 
-export type LocationEra = 'rome' | 'majapahit';
+export type LocationEra = 'rome' | 'majapahit' | 'sengoku';
 
 export interface LocationSpec {
   id: LocationId;
   era: LocationEra;
-  hotkey: 'F1' | 'F2' | 'F3';
+  hotkey: 'F1' | 'F2' | 'F3' | 'F4';
   name: string;
   shortName: string;
   eraLabel: string;
@@ -20,7 +24,7 @@ export interface LocationSpec {
   hemiGroundHex: number;
   hemiIntensity: number;
   accentHex: string;
-  ambientKind: 'arena' | 'kotaraja' | 'desa';
+  ambientKind: 'arena' | 'kotaraja' | 'desa' | 'bamboo';
 }
 
 export const WORLD_LOCATIONS: Record<LocationId, LocationSpec> = {
@@ -86,12 +90,34 @@ export const WORLD_LOCATIONS: Record<LocationId, LocationSpec> = {
     accentHex: '#65a30d',
     ambientKind: 'desa',
   },
+  sengoku_bamboo: {
+    id: 'sengoku_bamboo',
+    era: 'sengoku',
+    hotkey: 'F4',
+    name: 'Hutan Bambu Sengoku',
+    shortName: 'Hutan Bambu',
+    eraLabel: 'JEPANG ABAD 15–16 · SENGOKU',
+    subtitle: 'Senja Setelah Hujan · Kuil Shinto & Jalan Batu Berlumut',
+    description:
+      'Hutan bambu rapat di pinggiran desa Jepang menjelang senja setelah hujan, berhadapan di tanah berlumpur dan jalan batu berlumut dekat kuil Shinto tua.',
+    opponentName: 'The Clan Guardian',
+    skyHex: 0x624634,
+    fogDensity: 0.0195,
+    sunHex: 0xff9445,
+    sunIntensity: 3.15,
+    hemiSkyHex: 0x768fa8,
+    hemiGroundHex: 0x18130e,
+    hemiIntensity: 0.36,
+    accentHex: '#fb923c',
+    ambientKind: 'bamboo',
+  },
 };
 
 export const LOCATION_LIST: LocationSpec[] = [
   WORLD_LOCATIONS.colosseum,
   WORLD_LOCATIONS.majapahit_kotaraja,
   WORLD_LOCATIONS.majapahit_desa,
+  WORLD_LOCATIONS.sengoku_bamboo,
 ];
 
 export function getLocationSpec(id: LocationId): LocationSpec {
@@ -100,6 +126,10 @@ export function getLocationSpec(id: LocationId): LocationSpec {
 
 export function isMajapahitLocation(id: LocationId): boolean {
   return getLocationSpec(id).era === 'majapahit';
+}
+
+export function isSengokuLocation(id: LocationId): boolean {
+  return getLocationSpec(id).era === 'sengoku';
 }
 
 export function getNextLocationId(current: LocationId): LocationId {

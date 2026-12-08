@@ -1,5 +1,6 @@
 import React from 'react';
-import { getCharactersForLocation, type CharacterId } from '../game/characters';
+import { type CameraPerspective } from '../game/arenaScene';
+import { getCharactersForLocation, getCharacterSpec, type CharacterId } from '../game/characters';
 import {
   DIFFICULTY_LIST,
   type DifficultyId,
@@ -7,7 +8,12 @@ import {
   type GameScreenState,
   type MatchStats,
 } from '../game/combatEngine';
-import { getLocationSpec, LOCATION_LIST, type LocationId } from '../game/locations';
+import {
+  getLocationSpec,
+  isSengokuLocation,
+  LOCATION_LIST,
+  type LocationId,
+} from '../game/locations';
 import { type PlayerSlotNumber, type RoomSnapshot } from '../game/multiplayerProtocol';
 import { getWeaponsForLocation, type WeaponId } from '../game/weapons';
 import { GRAPHICS_QUALITY_LIST, type GraphicsQualityId } from '../game/renderConfig';
@@ -22,6 +28,7 @@ interface GameModalProps {
   winner: 'player' | 'bot' | null;
   botHpRemaining: number;
   playerHpRemaining?: number;
+  botCharacter?: CharacterId;
   stats: MatchStats;
   lastMatchReward?: MatchRewardSummary | null;
   onOpenProgression?: () => void;
@@ -33,6 +40,8 @@ interface GameModalProps {
   onSelectCharacter: (character: CharacterId) => void;
   selectedWeapon: WeaponId;
   onSelectWeapon: (weapon: WeaponId) => void;
+  perspective?: CameraPerspective;
+  onTogglePerspective?: () => void;
   graphicsQuality?: GraphicsQualityId;
   onSelectGraphicsQuality?: (quality: GraphicsQualityId) => void;
   onResume: () => void;
@@ -50,6 +59,7 @@ export const GameModal: React.FC<GameModalProps> = ({
   winner,
   botHpRemaining,
   playerHpRemaining = 0,
+  botCharacter,
   stats,
   lastMatchReward = null,
   onOpenProgression,
@@ -61,6 +71,8 @@ export const GameModal: React.FC<GameModalProps> = ({
   onSelectCharacter,
   selectedWeapon,
   onSelectWeapon,
+  perspective = 'fpp',
+  onTogglePerspective,
   graphicsQuality = 'high',
   onSelectGraphicsQuality,
   onResume,
@@ -83,6 +95,8 @@ export const GameModal: React.FC<GameModalProps> = ({
 
   const opponentName = isPvp
     ? (isP2 ? mpRoom?.players[1]?.name : mpRoom?.players[2]?.name) ?? 'Lawan'
+    : isSengokuLocation(activeLoc.id) && botCharacter
+    ? getCharacterSpec(botCharacter).name
     : activeLoc.opponentName;
 
   const heading = isPause
@@ -208,7 +222,7 @@ export const GameModal: React.FC<GameModalProps> = ({
               <div className="text-[11px] font-mono-num text-amber-300/90 mb-1">
                 Pindah Tempat
               </div>
-              <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Pindah tempat">
+              <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Pindah tempat">
                 {LOCATION_LIST.map((loc) => {
                   const active = loc.id === selectedLocation;
                   return (
@@ -217,14 +231,14 @@ export const GameModal: React.FC<GameModalProps> = ({
                       type="button"
                       aria-pressed={active}
                       onClick={() => onSelectLocation(loc.id)}
-                      className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded border text-[10px] font-semibold transition-colors cursor-pointer ${
+                      className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded border text-[10px] font-semibold transition-colors cursor-pointer ${
                         active
                           ? 'bg-[#2a190a] border-amber-400 text-amber-100'
                           : 'bg-[#060a14] border-slate-800 text-slate-300 hover:border-amber-500/70'
                       }`}
                     >
-                      <LocationIcon location={loc.id} className="w-3.5 h-3.5" />
-                      <span className="truncate max-w-full">{loc.shortName}</span>
+                      <LocationIcon location={loc.id} className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{loc.shortName}</span>
                     </button>
                   );
                 })}
@@ -235,7 +249,11 @@ export const GameModal: React.FC<GameModalProps> = ({
               <div className="text-[11px] font-mono-num text-amber-300/90 mb-1">
                 Pilih Tokoh
               </div>
-              <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Pilih karakter">
+              <div
+                className={`grid gap-1.5 ${characters.length <= 2 ? 'grid-cols-2' : 'grid-cols-4'}`}
+                role="group"
+                aria-label="Pilih karakter"
+              >
                 {characters.map((c) => {
                   const active = c.id === selectedCharacter;
                   return (
@@ -262,7 +280,11 @@ export const GameModal: React.FC<GameModalProps> = ({
               <div className="text-[11px] font-mono-num text-amber-300/90 mb-1">
                 Pilih Senjata
               </div>
-              <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Pilih senjata">
+              <div
+                className={`grid gap-1.5 ${weapons.length <= 2 ? 'grid-cols-2' : 'grid-cols-4'}`}
+                role="group"
+                aria-label="Pilih senjata"
+              >
                 {weapons.map((w) => {
                   const active = w.id === selectedWeapon;
                   return (
@@ -315,31 +337,54 @@ export const GameModal: React.FC<GameModalProps> = ({
           </div>
         )}
 
-        {onSelectGraphicsQuality && (
-          <div className="mb-4 text-left">
-            <div className="text-[11px] font-mono-num text-amber-300/90 mb-1">
-              Kualitas Grafis 3D
-            </div>
-            <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Kualitas grafis">
-              {GRAPHICS_QUALITY_LIST.map((q) => {
-                const active = q.id === graphicsQuality;
-                return (
-                  <button
-                    key={q.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => onSelectGraphicsQuality(q.id)}
-                    className={`py-1.5 px-2 rounded border text-[10px] font-semibold transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[#2a190a] border-amber-400 text-amber-100'
-                        : 'bg-[#060a14] border-slate-800 text-slate-300 hover:border-amber-500/70'
-                    }`}
-                  >
-                    {q.label}
-                  </button>
-                );
-              })}
-            </div>
+        {(onSelectGraphicsQuality || onTogglePerspective) && (
+          <div className="mb-4 text-left space-y-2">
+            {onTogglePerspective && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-mono-num text-amber-300/90">
+                  Sudut Pandang Kamera [V]
+                </span>
+                <button
+                  type="button"
+                  data-testid="modal-perspective-btn"
+                  onClick={onTogglePerspective}
+                  className={`px-3 py-1 rounded border text-[11px] font-mono-num font-bold cursor-pointer ${
+                    perspective === 'fpp'
+                      ? 'bg-cyan-500 text-slate-950 border-cyan-300'
+                      : 'bg-[#2a190a] text-amber-100 border-amber-400'
+                  }`}
+                >
+                  {perspective === 'fpp' ? 'First-Person (FPP)' : 'Third-Person (3PP)'}
+                </button>
+              </div>
+            )}
+            {onSelectGraphicsQuality && (
+              <div>
+                <div className="text-[11px] font-mono-num text-amber-300/90 mb-1">
+                  Kualitas Grafis 3D
+                </div>
+                <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Kualitas grafis">
+                  {GRAPHICS_QUALITY_LIST.map((q) => {
+                    const active = q.id === graphicsQuality;
+                    return (
+                      <button
+                        key={q.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onSelectGraphicsQuality(q.id)}
+                        className={`py-1.5 px-2 rounded border text-[10px] font-semibold transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#2a190a] border-amber-400 text-amber-100'
+                            : 'bg-[#060a14] border-slate-800 text-slate-300 hover:border-amber-500/70'
+                        }`}
+                      >
+                        {q.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
