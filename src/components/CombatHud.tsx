@@ -4,6 +4,7 @@ import {
   type CombatPhase,
   type DifficultyId,
   type DuelMode,
+  type MovementStateId,
 } from '../game/combatEngine';
 import { type CameraPerspective } from '../game/arenaScene';
 import { getCharacterSpec, type CharacterId } from '../game/characters';
@@ -13,6 +14,7 @@ import {
   LOCATION_LIST,
   type LocationId,
 } from '../game/locations';
+import { type ReferenceCategoryId, type ReferenceMoveId } from '../game/movementReference';
 import { type PlayerSlotNumber } from '../game/multiplayerProtocol';
 import { type VisionStateSnapshot } from '../game/visionInput';
 import { getWeaponsForLocation, getWeaponSpec, type AttackDirection, type WeaponId } from '../game/weapons';
@@ -23,10 +25,11 @@ import {
 } from '../game/renderConfig';
 import { CharacterIcon } from './CharacterIcon';
 import { LocationIcon } from './LocationIcon';
+import { MovementReferenceDock } from './MovementReferenceDock';
 import { VisionCalibrationPanel } from './VisionCalibrationPanel';
 import { WeaponIcon } from './WeaponIcon';
 
-export type ScreenFxKind = 'hit' | 'clash' | 'parry' | 'guard_break' | 'dash';
+export type ScreenFxKind = 'hit' | 'clash' | 'parry' | 'guard_break' | 'dash' | 'evade';
 
 export interface ScreenFxEvent {
   id: number;
@@ -49,6 +52,7 @@ export interface HudSnapshot {
   playerGuarding: boolean;
   playerDirection: AttackDirection;
   playerComboStep: number;
+  playerMovementState?: MovementStateId;
   botCharacter: CharacterId;
   botWeapon: WeaponId;
   botHp: number;
@@ -102,6 +106,12 @@ interface CombatHudProps {
   mpP2Name?: string;
   mpPingMs?: number | null;
   mpDisconnectNotice?: string | null;
+  refMoveId?: ReferenceMoveId;
+  refCategoryId?: ReferenceCategoryId;
+  refAutoCycle?: boolean;
+  onSelectRefCategory?: (category: ReferenceCategoryId) => void;
+  onSelectRefMove?: (moveId: ReferenceMoveId) => void;
+  onToggleRefAutoCycle?: () => void;
 }
 
 function getStanceLabel(phase: CombatPhase, guarding: boolean): string {
@@ -152,10 +162,17 @@ export const CombatHud: React.FC<CombatHudProps> = ({
   mpP2Name = 'Pemain 2',
   mpPingMs = null,
   mpDisconnectNotice = null,
+  refMoveId,
+  refCategoryId,
+  refAutoCycle = false,
+  onSelectRefCategory,
+  onSelectRefMove,
+  onToggleRefAutoCycle,
 }) => {
   const [showCalibration, setShowCalibration] = useState(false);
   const qualitySpec = getGraphicsQualitySpec(graphicsQuality);
   const isPvp = hud.mode === 'multiplayer';
+  const isRef = hud.mode === 'reference';
   const playerStance = getStanceLabel(hud.playerPhase, hud.playerGuarding);
   const botStance = getStanceLabel(hud.botPhase, hud.botGuarding);
   const activeLoc = getLocationSpec(hud.location);
@@ -239,14 +256,16 @@ export const CombatHud: React.FC<CombatHudProps> = ({
         </div>
       )}
 
-      {screenFx && screenFx.kind === 'dash' && (
+      {screenFx && (screenFx.kind === 'dash' || screenFx.kind === 'evade') && (
         <div
           key={screenFx.id}
           aria-hidden="true"
           className="fixed inset-0 pointer-events-none animate-dash-streak"
           style={{
             background:
-              'linear-gradient(90deg, rgba(186, 230, 253, 0.22) 0%, transparent 16%, transparent 84%, rgba(186, 230, 253, 0.22) 100%)',
+              screenFx.kind === 'evade'
+                ? 'linear-gradient(90deg, rgba(34, 211, 238, 0.28) 0%, transparent 18%, transparent 82%, rgba(34, 211, 238, 0.28) 100%)'
+                : 'linear-gradient(90deg, rgba(186, 230, 253, 0.22) 0%, transparent 16%, transparent 84%, rgba(186, 230, 253, 0.22) 100%)',
           }}
         />
       )}
@@ -377,6 +396,8 @@ export const CombatHud: React.FC<CombatHudProps> = ({
                 PvP #{mpRoomCode ?? ''}
                 {mpPingMs !== null ? ` · ${mpPingMs}ms` : ''}
               </span>
+            ) : isRef ? (
+              <span className="text-emerald-300 font-bold">LATIHAN BIOMEKANIK</span>
             ) : (
               <span className={hud.difficulty === 'brutal' ? 'text-rose-400 font-bold' : 'text-amber-300 font-bold'}>
                 {activeDiff.tag}
@@ -798,71 +819,116 @@ export const CombatHud: React.FC<CombatHudProps> = ({
           </div>
         )}
 
-        <div className="flex items-end justify-between w-full">
-          {visionEnabled ? (
-            <div data-testid="vision-pip-cluster" className="flex items-end gap-2 pointer-events-auto">
-              <div className="relative w-32 h-24 sm:w-44 sm:h-32 rounded-md overflow-hidden border border-cyan-500/50 bg-[#0a101f]/95">
-                <video
-                  ref={videoRef}
-                  playsInline
-                  muted
-                  className="w-full h-full object-cover -scale-x-100 opacity-50"
-                />
-                <canvas
-                  ref={pipCanvasRef}
-                  width={176}
-                  height={128}
-                  className="absolute inset-0 w-full h-full -scale-x-100"
-                />
-                {/* Top Confidence & Calibration Toggle Bar */}
-                <div className="absolute top-1 left-1 right-1 flex items-center justify-between gap-1">
-                  <span
-                    data-testid="cv-pip-confidence"
-                    className="bg-slate-950/90 border border-cyan-500/35 px-1.5 py-0.5 rounded-xs text-[9px] font-mono-num text-cyan-200"
-                  >
-                    {Math.round(visionStatus.trackingConfidence * 100)}% · {visionStatus.gestureState}
-                  </span>
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    data-testid="cv-calibration-toggle"
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      setShowCalibration((v) => !v);
-                    }}
-                    className={`px-1.5 py-0.5 rounded-xs text-[9px] font-mono-num border cursor-pointer transition-colors ${
-                      showCalibration
-                        ? 'bg-cyan-500 text-slate-950 border-cyan-300 font-bold'
-                        : 'bg-slate-950/90 text-amber-200 border-amber-500/45 hover:border-amber-300'
-                    }`}
-                  >
-                    Kalibrasi
-                  </button>
-                </div>
-                <div className="absolute bottom-1.5 left-1.5 right-1.5 bg-slate-950/90 px-2 py-1 rounded-xs text-[11px] font-mono-num text-center text-cyan-300 truncate">
-                  {visionStatus.statusText} · {visionStatus.moveLabel}
+        {isRef &&
+        refMoveId &&
+        refCategoryId &&
+        onSelectRefCategory &&
+        onSelectRefMove &&
+        onToggleRefAutoCycle ? (
+          <div className="flex items-end justify-between gap-2 w-full">
+            {visionEnabled ? (
+              <div data-testid="vision-pip-cluster" className="flex items-end gap-2 pointer-events-auto shrink-0">
+                <div className="relative w-32 h-24 sm:w-40 sm:h-28 rounded-md overflow-hidden border border-cyan-500/50 bg-[#0a101f]/95">
+                  <video
+                    ref={videoRef}
+                    playsInline
+                    muted
+                    className="w-full h-full object-cover -scale-x-100 opacity-50"
+                  />
+                  <canvas
+                    ref={pipCanvasRef}
+                    width={176}
+                    height={128}
+                    className="absolute inset-0 w-full h-full -scale-x-100"
+                  />
                 </div>
               </div>
+            ) : (
+              <div className="hidden lg:block w-12 shrink-0" />
+            )}
 
-              {showCalibration && (
-                <VisionCalibrationPanel
-                  visionStatus={visionStatus}
-                  onRecalibrate={() => onRecalibrateVision?.()}
-                  onChangeSensitivity={(s) => onChangeVisionSensitivity?.(s)}
-                  onClose={() => setShowCalibration(false)}
-                />
-              )}
-            </div>
-          ) : (
-            <div />
-          )}
+            <MovementReferenceDock
+              activeMoveId={refMoveId}
+              activeCategoryId={refCategoryId}
+              autoCycle={refAutoCycle}
+              perspective={perspective}
+              liveMovementState={hud.playerMovementState ?? 'IDLE_STANCE'}
+              onSelectCategory={onSelectRefCategory}
+              onSelectMove={onSelectRefMove}
+              onToggleAutoCycle={onToggleRefAutoCycle}
+              onTogglePerspective={() => onTogglePerspective?.()}
+            />
 
-          <div className="hidden sm:block text-[11px] text-amber-100 bg-[#140d07]/80 px-3 py-1 rounded-md tracking-wide">
-            {isPvp
-              ? 'V Kamera · A/D Move · W/S Arah · Space Strike · F Berat · C Tipuan · E Parry · Shift Dash'
-              : 'V Kamera · L Tempat · 1–4 Senjata · A/D Move · W/S Arah · Space Strike · F Berat · C Tipuan · E Parry'}
+            <div className="hidden lg:block w-12 shrink-0" />
           </div>
-        </div>
+        ) : (
+          <div className="flex items-end justify-between w-full">
+            {visionEnabled ? (
+              <div data-testid="vision-pip-cluster" className="flex items-end gap-2 pointer-events-auto">
+                <div className="relative w-32 h-24 sm:w-44 sm:h-32 rounded-md overflow-hidden border border-cyan-500/50 bg-[#0a101f]/95">
+                  <video
+                    ref={videoRef}
+                    playsInline
+                    muted
+                    className="w-full h-full object-cover -scale-x-100 opacity-50"
+                  />
+                  <canvas
+                    ref={pipCanvasRef}
+                    width={176}
+                    height={128}
+                    className="absolute inset-0 w-full h-full -scale-x-100"
+                  />
+                  {/* Top Confidence & Calibration Toggle Bar */}
+                  <div className="absolute top-1 left-1 right-1 flex items-center justify-between gap-1">
+                    <span
+                      data-testid="cv-pip-confidence"
+                      className="bg-slate-950/90 border border-cyan-500/35 px-1.5 py-0.5 rounded-xs text-[9px] font-mono-num text-cyan-200"
+                    >
+                      {Math.round(visionStatus.trackingConfidence * 100)}% · {visionStatus.gestureState}
+                      {visionStatus.visionFps > 0 ? ` · ${visionStatus.visionFps}f` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      data-testid="cv-calibration-toggle"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        setShowCalibration((v) => !v);
+                      }}
+                      className={`px-1.5 py-0.5 rounded-xs text-[9px] font-mono-num border cursor-pointer transition-colors ${
+                        showCalibration
+                          ? 'bg-cyan-500 text-slate-950 border-cyan-300 font-bold'
+                          : 'bg-slate-950/90 text-amber-200 border-amber-500/45 hover:border-amber-300'
+                      }`}
+                    >
+                      Kalibrasi
+                    </button>
+                  </div>
+                  <div className="absolute bottom-1.5 left-1.5 right-1.5 bg-slate-950/90 px-2 py-1 rounded-xs text-[10px] font-mono-num text-center text-cyan-300 truncate">
+                    {visionStatus.statusText} · {visionStatus.moveLabel}
+                  </div>
+                </div>
+
+                {showCalibration && (
+                  <VisionCalibrationPanel
+                    visionStatus={visionStatus}
+                    onRecalibrate={() => onRecalibrateVision?.()}
+                    onChangeSensitivity={(s) => onChangeVisionSensitivity?.(s)}
+                    onClose={() => setShowCalibration(false)}
+                  />
+                )}
+              </div>
+            ) : (
+              <div />
+            )}
+
+            <div className="hidden sm:block text-[11px] text-amber-100 bg-[#140d07]/85 px-3 py-1 rounded-md tracking-wide">
+              {isPvp
+                ? 'V Kamera · A/D Move · Z/X Step · W/S Arah · Space Strike · T Tusuk · F Berat · C Tipuan · G Elak · E Parry'
+                : 'V Kamera · L Tempat · 1–4 Senjata · A/D Move · Z/X Step · W/S Arah · Space Strike · T Tusuk · G Elak · E Parry'}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

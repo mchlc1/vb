@@ -1,3 +1,5 @@
+import type { AttackDirection, AttackPattern } from './weapons';
+
 export interface Landmark2D {
   x: number;
   y: number;
@@ -14,6 +16,26 @@ export interface ArmTrackingTarget {
   armSpeed: number;      // normalized speed for swing detection
 }
 
+export interface CvStrikeIntent {
+  direction: AttackDirection;
+  pattern: AttackPattern;
+  speed: number;
+}
+
+export interface CvEvadeStrafeInput {
+  leftShoulder: Landmark2D;
+  rightShoulder: Landmark2D;
+  prevCenterX?: number | null;
+  dtSec?: number;
+  sensitivity?: number;
+}
+
+export interface CvEvadeStrafeResult {
+  strafeDir: number; // -1..1
+  shouldEvade: boolean;
+  tiltRatio: number;
+}
+
 export interface ArmGestureInput {
   swordShoulder?: Landmark2D;
   swordWrist?: Landmark2D;
@@ -22,6 +44,7 @@ export interface ArmGestureInput {
   handWrist?: Landmark2D;
   armSpeed: number;
   isOpenPalm: boolean;
+  offHandOpenPalm?: boolean;
   isFist: boolean;
   justClosedFist: boolean;
   confidence?: number;
@@ -459,6 +482,141 @@ export function computeCombinedBodyMoveDir(lateralDir: number, forwardDepthDir: 
 }
 
 /**
+ * Detects deliberate 2D sidestep (torso roll / shoulder tilt) and crisp torso evade slip impulse:
+ * - Shoulder tilt ratio > 0.11 produces sidestep strafeDir (-1..1).
+ * - Steep shoulder slip (> 0.25) or rapid lateral torso snap (> 1.1/s) triggers shouldEvade.
+ */
+export function computeCvEvadeAndStrafe(input: CvEvadeStrafeInput): CvEvadeStrafeResult {
+  const shoulderSpan = Math.max(
+    0.06,
+    Math.hypot(
+      input.leftShoulder.x - input.rightShoulder.x,
+      input.leftShoulder.y - input.rightShoulder.y
+    )
+  );
+  // Positive tiltRatio = left shoulder dips lower than right shoulder (lean left in mirrored view)
+  const tiltRatio = clamp((input.leftShoulder.y - input.rightShoulder.y) / shoulderSpan, -1, 1);
+  const sens = clamp(input.sensitivity ?? 1.0, 0.65, 1.45);
+  const absTilt = Math.abs(tiltRatio);
+
+  let strafeDir = 0;
+  if (absTilt > 0.11) {
+    strafeDir = clamp(
+      Math.sign(tiltRatio) * (absTilt - 0.11) * 3.8,
+      -1,
+      1
+    );
+  }
+
+  let lateralSnapSpeed = 0;
+  if (input.prevCenterX !== undefined && input.prevCenterX !== null) {
+    const centerX = (input.leftShoulder.x + input.rightShoulder.x) * 0.5;
+    const dt = clamp(input.dtSec ?? 0.033, 0.012, 0.15);
+    lateralSnapSpeed = Math.abs(centerX - input.prevCenterX) / dt;
+  }
+
+  const tiltEvadeThreshold = 0.27 / Math.sqrt(sens);
+  const snapEvadeThreshold = 1.2 / Math.sqrt(sens);
+  const shouldEvade = absTilt >= tiltEvadeThreshold || lateralSnapSpeed >= snapEvadeThreshold;
+
+  return {
+    strafeDir,
+    shouldEvade,
+    tiltRatio,
+  };
+}
+
+/**
+ * Classifies directional strike height ('high' | 'mid' | 'low') and attack pattern
+ * ('horizontal' | 'vertical' | 'diagonal' | 'thrust') from mirrored arm velocity & wrist height.
+ */
+export function classifyCvStrike(params: {
+  vx: number;
+  vy: number;
+  vz?: number;
+  wristY: number;
+  shoulderY?: number;
+  armSpan?: number;
+  swingThreshold?: number;
+}): CvStrikeIntent {
+  const {
+    vx,
+    vy,
+    vz = 0,
+    wristY,
+    shoulderY = 0.48,
+    armSpan = 0.28,
+    swingThreshold = 1.55,
+  } = params;
+
+  const planarSpeed = Math.hypot(vx, vy);
+  const forwardThrustSpeed = -vz; // MediaPipe Z becomes more negative as hand lunges toward camera
+  const speed = Math.max(planarSpeed, forwardThrustSpeed);
+
+  let pattern: AttackPattern = 'diagonal';
+  if (
+    forwardThrustSpeed >= swingThreshold * 0.72 &&
+    forwardThrustSpeed >= planarSpeed * 0.78
+  ) {
+    pattern = 'thrust';
+  } else {
+    const ax = Math.abs(vx);
+    const ay = Math.abs(vy);
+    if (ax >= ay * 1.48) {
+      pattern = 'horizontal';
+    } else if (ay >= ax * 1.48) {
+      pattern = 'vertical';
+    } else {
+      pattern = 'diagonal';
+    }
+  }
+
+  const normRelY = (wristY - shoulderY) / Math.max(0.12, armSpan);
+  let direction: AttackDirection = 'mid';
+  if (pattern === 'vertical' || pattern === 'diagonal') {
+    if (normRelY < -0.18 || (vy > 0.35 && normRelY < 0.22)) {
+      direction = 'high';
+    } else if (normRelY > 0.38 || (vy < -0.35 && normRelY > 0.05)) {
+      direction = 'low';
+    } else {
+      direction = 'mid';
+    }
+  } else {
+    if (normRelY < -0.22) {
+      direction = 'high';
+    } else if (normRelY > 0.32) {
+      direction = 'low';
+    } else {
+      direction = 'mid';
+    }
+  }
+
+  return { direction, pattern, speed };
+}
+
+/**
+ * Classifies active guard height ('high' | 'mid' | 'low') from guard wrist Y relative to shoulders/nose.
+ */
+export function classifyCvGuardDirection(
+  guardWristY: number | undefined,
+  shoulderY: number | undefined,
+  noseY?: number
+): AttackDirection {
+  if (guardWristY === undefined) return 'mid';
+  if (noseY !== undefined && guardWristY <= noseY + 0.04) {
+    return 'high';
+  }
+  if (shoulderY !== undefined) {
+    if (guardWristY <= shoulderY - 0.1) return 'high';
+    if (guardWristY >= shoulderY + 0.06) return 'low';
+    return 'mid';
+  }
+  if (guardWristY < 0.34) return 'high';
+  if (guardWristY > 0.56) return 'low';
+  return 'mid';
+}
+
+/**
  * Computes articulated sword-arm joint targets from MediaPipe Pose + Hand landmarks.
  * Supports mirrored webcam coordinates so raising/extending/tilting your real arm & fist
  * maps intuitively to the 3D Gladiator's sword arm.
@@ -526,12 +684,17 @@ export function computeArmTrackingAngles(
     wristTwist = clamp(tilt * 0.65, -0.85, 0.85);
   }
 
-  // Wrist velocity in mirrored screen units per second
+  // Wrist velocity in mirrored screen units per second (includes Z-depth thrust speed when available)
   let armSpeed = 0;
   if (prevWrist && dt > 0) {
     const pwx = 1 - prevWrist.x;
     const pwy = prevWrist.y;
-    armSpeed = Math.hypot(wx - pwx, wy - pwy) / Math.max(0.01, dt);
+    const planar = Math.hypot(wx - pwx, wy - pwy);
+    const zPush =
+      wrist.z !== undefined && prevWrist.z !== undefined
+        ? Math.max(0, prevWrist.z - wrist.z) * 0.85
+        : 0;
+    armSpeed = Math.max(planar, zPush) / Math.max(0.01, dt);
   }
 
   return {
@@ -547,6 +710,7 @@ export function computeArmTrackingAngles(
 /**
  * Classifies raised-hand shield guard vs arm-swing sword strike:
  * - Raising either hand/arm up (near or above shoulder height) while held steady raises the shield!
+ * - Off-hand open palm can hold guard independently even while sword hand moves!
  * - Swinging the arm briskly triggers a sword strike (and releases single-arm guard).
  * - Respects optional confidence gate & configurable swing threshold.
  */
@@ -585,6 +749,7 @@ export function evaluateArmGestures(input: ArmGestureInput): ArmGestureResult {
 
   const isShieldRaised =
     offArmRaised ||
+    Boolean(input.offHandOpenPalm) ||
     ((swordArmRaised || handHighWithoutPose || input.isOpenPalm) &&
       input.armSpeed < STEADY_GUARD_MAX_SPEED);
 

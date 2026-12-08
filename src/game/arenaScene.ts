@@ -1253,8 +1253,8 @@ export function mountArenaScene(
     }
 
     // Update fighters & active historical world (ambient background animations throttled by quality)
-    playerRig.updatePose(state.player, dt, elapsed, 1, armOverride);
-    botRig.updatePose(state.bot, dt, elapsed, -1);
+    playerRig.updatePose(state.player, dt, elapsed, 1, armOverride, state.bot.x, state.bot.z ?? 0);
+    botRig.updatePose(state.bot, dt, elapsed, -1, undefined, state.player.x, state.player.z ?? 0);
     if (elapsed - lastAmbientUpdateElapsed >= activeQualitySpec.ambientAnimIntervalSec) {
       lastAmbientUpdateElapsed = elapsed;
       if (state.location === 'colosseum') {
@@ -1270,7 +1270,7 @@ export function mountArenaScene(
     updateVfx(dt, elapsed);
 
     const midX = (state.player.x + state.bot.x) * 0.5;
-    const dist = Math.abs(state.bot.x - state.player.x);
+    const dist = Math.hypot(state.bot.x - state.player.x, (state.bot.z ?? 0) - (state.player.z ?? 0));
     const localSlot = state.mode === 'multiplayer' ? getLocalSlot() : 1;
     const useFpp = state.screen !== 'title' && activePerspective === 'fpp';
 
@@ -1283,22 +1283,42 @@ export function mountArenaScene(
       botRig.setFirstPersonHidden(localSlot === 2);
       fpView.update(localFighter, dt, elapsed, true, armOverride);
 
-      const speedNorm = Math.min(1, Math.abs(localFighter.vx) / 5.5);
+      const speedNorm = Math.min(1, Math.hypot(localFighter.vx, localFighter.vz ?? 0) / 5.5);
       const bobY = Math.abs(Math.cos(localFighter.walkDistance * 3.6)) * 0.036 * speedNorm;
       const bobZ = Math.sin(localFighter.walkDistance * 3.6) * 0.02 * speedNorm;
       const idleBreath = Math.sin(elapsed * 2.2) * 0.01;
       const koDrop = localFighter.phase === 'KO' ? -0.95 : localFighter.phase === 'STUNNED' ? -0.14 : 0;
+      const stopDrop =
+        (localFighter.stopRecoveryTimer ?? 0) > 0.01
+          ? -Math.sin(((localFighter.stopRecoveryTimer ?? 0) / 0.26) * Math.PI) * 0.09
+          : 0;
+      const guardDrop = localFighter.isGuarding && localFighter.guardDirection === 'low' ? -0.12 : 0;
+      const evadeSlipFactor =
+        (localFighter.evadeTimer ?? 0) > 0.01
+          ? Math.sin(Math.min(1, (localFighter.evadeTimer ?? 0) / 0.24) * Math.PI)
+          : 0;
+      const evadeZOffset = (localFighter.evadeDir || 0) * facingSign * 0.28 * evadeSlipFactor;
       const activeLunge =
         localFighter.phase === 'ACTIVE'
           ? facingSign * (localFighter.attackKind === 'heavy' ? 0.2 : 0.15)
           : 0;
       const eyeHeight =
-        (localFighter.character === 'samurai_guardian' ? 1.73 : 1.65) + bobY + idleBreath + koDrop;
+        (localFighter.character === 'samurai_guardian' ? 1.73 : 1.65) +
+        bobY +
+        idleBreath +
+        koDrop +
+        stopDrop +
+        guardDrop -
+        evadeSlipFactor * 0.08;
 
-      _camGoal.set(localFighter.x + facingSign * 0.12 + activeLunge, eyeHeight, bobZ);
+      _camGoal.set(
+        localFighter.x + facingSign * 0.12 + activeLunge,
+        eyeHeight,
+        (localFighter.z ?? 0) + bobZ + evadeZOffset
+      );
       camera.position.x = THREE.MathUtils.damp(camera.position.x, _camGoal.x, 18, dt);
       camera.position.y = THREE.MathUtils.damp(camera.position.y, _camGoal.y, 16, dt);
-      camera.position.z = THREE.MathUtils.damp(camera.position.z, _camGoal.z, 16, dt);
+      camera.position.z = THREE.MathUtils.damp(camera.position.z, _camGoal.z, 18, dt);
 
       const targetFov =
         localFighter.phase === 'ACTIVE'
@@ -1316,11 +1336,14 @@ export function mountArenaScene(
       const lookY = remoteFighter.phase === 'KO' ? 0.58 : 1.42;
       smoothedLookTarget.x = THREE.MathUtils.damp(smoothedLookTarget.x, remoteFighter.x, 22, dt);
       smoothedLookTarget.y = THREE.MathUtils.damp(smoothedLookTarget.y, lookY, 18, dt);
-      smoothedLookTarget.z = THREE.MathUtils.damp(smoothedLookTarget.z, 0, 22, dt);
+      smoothedLookTarget.z = THREE.MathUtils.damp(smoothedLookTarget.z, remoteFighter.z ?? 0, 22, dt);
       camera.lookAt(smoothedLookTarget);
 
-      // Subtle lateral movement bank roll in FPP
-      fpCameraRoll = THREE.MathUtils.damp(fpCameraRoll, -localFighter.vx * 0.008, 12, dt);
+      // Subtle lateral movement & torso evade bank roll in FPP
+      const targetRoll =
+        -(localFighter.vx * 0.006 + (localFighter.vz ?? 0) * 0.012) -
+        (localFighter.evadeDir || 0) * 0.055 * evadeSlipFactor;
+      fpCameraRoll = THREE.MathUtils.damp(fpCameraRoll, targetRoll, 12, dt);
       camera.rotation.z += fpCameraRoll;
 
       if (state.cameraTrauma > 0.005) {

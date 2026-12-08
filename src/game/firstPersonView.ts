@@ -81,6 +81,13 @@ export function createFirstPersonViewmodel(
   rightArmPivot.position.set(0.28, -0.26, -0.44);
   root.add(rightArmPivot);
 
+  const rShoulderSilhouette = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.068, 10, 8)),
+    sleeveMat
+  );
+  rShoulderSilhouette.position.set(0.06, -0.065, 0.39);
+  rightArmPivot.add(rShoulderSilhouette);
+
   const rSleeve = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.05, 0.062, 0.3, 10)), sleeveMat);
   rSleeve.rotation.x = Math.PI / 2;
   rSleeve.position.set(0.035, -0.045, 0.25);
@@ -285,6 +292,13 @@ export function createFirstPersonViewmodel(
   leftArmPivot.position.set(-0.32, -0.34, -0.48);
   root.add(leftArmPivot);
 
+  const lShoulderSilhouette = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.07, 10, 8)),
+    sleeveMat
+  );
+  lShoulderSilhouette.position.set(-0.065, -0.065, 0.36);
+  leftArmPivot.add(lShoulderSilhouette);
+
   const lSleeve = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.064, 0.076, 0.32, 10)), sleeveMat);
   lSleeve.rotation.x = Math.PI / 2;
   lSleeve.position.set(-0.04, -0.04, 0.22);
@@ -354,7 +368,14 @@ export function createFirstPersonViewmodel(
     lrx: 0,
     lry: 0,
     lrz: 0,
+    lagX: 0,
+    lagZ: 0,
   };
+  let prevRRotX = 0;
+  let prevRRotZ = 0;
+  let curLagX = 0;
+  let curLagZ = 0;
+
   const smoothDampFp = (
     cur: number,
     target: number,
@@ -410,41 +431,49 @@ export function createFirstPersonViewmodel(
     }
 
     const weaponSpec = getWeaponSpec(fighter.weapon);
-    const isThrust = weaponSpec.style === 'thrust';
+    const isThrustWeapon = weaponSpec.style === 'thrust';
+    const pattern = fighter.attackPattern ?? (isThrustWeapon ? 'thrust' : 'horizontal');
+    const isThrust = pattern === 'thrust';
+    const isVertical = pattern === 'vertical';
+    const isDiagonal = pattern === 'diagonal';
     const isHeavy = fighter.attackKind === 'heavy';
-    const isBackhand = !isThrust && !isHeavy && fighter.comboStep === 1;
+    const isBackhand = !isThrust && !isVertical && !isDiagonal && !isHeavy && fighter.comboStep === 1;
     const atkDir = fighter.attackDirection ?? 'mid';
     const guardDir = fighter.guardDirection ?? 'mid';
     const p = getPhaseProgress(fighter);
 
-    const speedNorm = Math.min(1, Math.abs(fighter.vx) / 5.5);
-    const walkSwayX = Math.cos(fighter.walkDistance * 3.4) * 0.015 * speedNorm;
-    const walkSwayY = Math.abs(Math.sin(fighter.walkDistance * 3.4)) * 0.018 * speedNorm;
+    const fz = fighter.vz ?? 0;
+    const planarSpeed = Math.hypot(fighter.vx, fz);
+    const speedNorm = Math.min(1, planarSpeed / 5.5);
+    const walkSwayX = Math.cos(fighter.walkDistance * 3.5) * 0.016 * speedNorm;
+    const walkSwayY = Math.abs(Math.sin(fighter.walkDistance * 3.5)) * 0.02 * speedNorm;
     const idleBreathY = Math.sin(elapsed * 2.2) * 0.006;
     const idleBreathRot = Math.cos(elapsed * 2.2) * 0.014;
-    const strafeTilt = THREE.MathUtils.clamp(-fighter.vx * 0.014, -0.08, 0.08);
+    const strafeTilt = THREE.MathUtils.clamp(-(fighter.vx * 0.01 + fz * 0.018), -0.09, 0.09);
+    const stopTimer = fighter.stopRecoveryTimer ?? 0;
+    const stopDip = stopTimer > 0.01 ? Math.sin((stopTimer / 0.26) * Math.PI) : 0;
 
     // Default Right Weapon Pose
-    const idleRPosX = isThrust ? 0.28 : 0.32;
+    const idleRPosX = isThrustWeapon ? 0.28 : 0.32;
     const idleRPosY = -0.27;
-    const idleRPosZ = isThrust ? -0.48 : -0.44;
-    const idleRRotX = isThrust ? 0.06 : 0.02;
-    const idleRRotY = isThrust ? 0.04 : 0.06;
-    const idleRRotZ = isThrust ? 0.02 : -0.08;
+    const idleRPosZ = isThrustWeapon ? -0.48 : -0.44;
+    const idleRRotX = isThrustWeapon ? 0.06 : 0.02;
+    const idleRRotY = isThrustWeapon ? 0.04 : 0.06;
+    const idleRRotZ = isThrustWeapon ? 0.02 : -0.08;
 
     let rPosX = idleRPosX;
-    let rPosY = idleRPosY + idleBreathY - walkSwayY;
-    let rPosZ = idleRPosZ;
-    let rRotX = idleRRotX + idleBreathRot;
+    let rPosY = idleRPosY + idleBreathY - walkSwayY - stopDip * 0.028;
+    let rPosZ = idleRPosZ - stopDip * 0.032;
+    let rRotX = idleRRotX + idleBreathRot - stopDip * 0.08;
     let rRotY = idleRRotY;
     let rRotZ = idleRRotZ + strafeTilt;
 
     // Default Left Shield / Support Arm Pose
-    let lPosX = activeEra === 'sengoku' ? -0.17 : -0.34;
-    let lPosY = activeEra === 'sengoku' ? -0.35 - walkSwayY : -0.36 + idleBreathY - walkSwayY;
-    let lPosZ = activeEra === 'sengoku' ? -0.47 : -0.5;
-    let lRotX = 0;
-    let lRotY = 0;
+    let lPosX = activeEra === 'sengoku' ? -0.14 : -0.34;
+    let lPosY = (activeEra === 'sengoku' ? -0.28 + idleBreathY : -0.36 + idleBreathY) - walkSwayY - stopDip * 0.02;
+    let lPosZ = activeEra === 'sengoku' ? -0.42 : -0.5;
+    let lRotX = activeEra === 'sengoku' ? 0.16 : stopDip * 0.04;
+    let lRotY = activeEra === 'sengoku' ? 0.28 : 0;
     let lRotZ = strafeTilt * 0.6;
     let slashOpacity = 0;
     let slashRotZ = 0;
@@ -456,14 +485,58 @@ export function createFirstPersonViewmodel(
 
     fpSlashMat.color.setHex(weaponSpec.slashColorHex);
 
+    if ((fighter.evadeTimer ?? 0) > 0.01) {
+      const slipPulse = Math.sin(Math.min(1, (fighter.evadeTimer ?? 0) / 0.24) * Math.PI);
+      const slipSign = fighter.evadeDir || -1;
+      rPosX += -slipSign * 0.14 * slipPulse;
+      rPosY -= 0.05 * slipPulse;
+      rRotZ += -slipSign * 0.26 * slipPulse;
+      lPosX += -slipSign * 0.1 * slipPulse;
+      lRotZ += -slipSign * 0.18 * slipPulse;
+    } else if ((fighter.deflectTimer ?? 0) > 0.01) {
+      const defPulse = Math.sin(Math.min(1, (fighter.deflectTimer ?? 0) / 0.28) * Math.PI);
+      rPosX = 0.08 - 0.14 * defPulse;
+      rPosY = -0.14 + 0.08 * defPulse;
+      rPosZ = -0.52;
+      rRotX = 0.28 * defPulse;
+      rRotY = 0.42 * defPulse;
+      rRotZ = 1.15 * defPulse;
+      lPosX = -0.14;
+      lPosY = -0.22;
+      bladeMat.emissiveIntensity = 0.72 * defPulse + 0.25;
+    } else if ((fighter.feintVisualTimer ?? 0) > 0.01 && fighter.phase === 'IDLE') {
+      const checkPulse = Math.sin(Math.min(1, (fighter.feintVisualTimer ?? 0) / 0.28) * Math.PI);
+      rPosX = THREE.MathUtils.lerp(idleRPosX, 0.36, checkPulse);
+      rPosY = THREE.MathUtils.lerp(idleRPosY, -0.16, checkPulse);
+      rPosZ = THREE.MathUtils.lerp(idleRPosZ, -0.34, checkPulse);
+      rRotX = THREE.MathUtils.lerp(idleRRotX, 0.32, checkPulse);
+      rRotZ = THREE.MathUtils.lerp(idleRRotZ, -0.42, checkPulse);
+    }
+
     if (fighter.phase === 'WINDUP') {
       const w = smootherstep(p);
-      const heavyScale = isHeavy ? 1.24 : 1.0;
+      const heavyScale = isHeavy ? 1.2 : 1.0;
       if (isThrust) {
-        rPosX = THREE.MathUtils.lerp(idleRPosX, 0.35, w);
-        rPosY = THREE.MathUtils.lerp(idleRPosY, atkDir === 'high' ? -0.14 : atkDir === 'low' ? -0.34 : -0.24, w);
-        rPosZ = THREE.MathUtils.lerp(idleRPosZ, -0.26, w * heavyScale);
-        rRotX = THREE.MathUtils.lerp(idleRRotX, atkDir === 'high' ? 0.2 : atkDir === 'low' ? -0.2 : 0.04, w);
+        rPosX = THREE.MathUtils.lerp(idleRPosX, 0.34, w);
+        rPosY = THREE.MathUtils.lerp(idleRPosY, atkDir === 'high' ? -0.15 : atkDir === 'low' ? -0.33 : -0.24, w);
+        rPosZ = THREE.MathUtils.lerp(idleRPosZ, -0.22, w * heavyScale);
+        rRotX = THREE.MathUtils.lerp(idleRRotX, atkDir === 'high' ? 0.16 : atkDir === 'low' ? -0.16 : 0.03, w);
+        rRotY = THREE.MathUtils.lerp(idleRRotY, 0.08, w);
+        rRotZ = THREE.MathUtils.lerp(idleRRotZ, 0.04, w);
+      } else if (isVertical) {
+        rPosX = THREE.MathUtils.lerp(idleRPosX, 0.06, w);
+        rPosY = THREE.MathUtils.lerp(idleRPosY, 0.14, w);
+        rPosZ = THREE.MathUtils.lerp(idleRPosZ, -0.34, w);
+        rRotX = THREE.MathUtils.lerp(idleRRotX, 0.72 * heavyScale, w);
+        rRotY = THREE.MathUtils.lerp(idleRRotY, 0.02, w);
+        rRotZ = THREE.MathUtils.lerp(idleRRotZ, 0.04, w);
+      } else if (isDiagonal) {
+        rPosX = THREE.MathUtils.lerp(idleRPosX, 0.42, w);
+        rPosY = THREE.MathUtils.lerp(idleRPosY, 0.06, w);
+        rPosZ = THREE.MathUtils.lerp(idleRPosZ, -0.36, w);
+        rRotX = THREE.MathUtils.lerp(idleRRotX, 0.52 * heavyScale, w);
+        rRotY = THREE.MathUtils.lerp(idleRRotY, -0.32, w);
+        rRotZ = THREE.MathUtils.lerp(idleRRotZ, -0.66 * heavyScale, w);
       } else if (isBackhand) {
         rPosX = THREE.MathUtils.lerp(idleRPosX, -0.24, w);
         rPosY = THREE.MathUtils.lerp(idleRPosY, atkDir === 'high' ? -0.05 : -0.22, w);
@@ -472,26 +545,50 @@ export function createFirstPersonViewmodel(
         rRotY = THREE.MathUtils.lerp(idleRRotY, 0.55, w);
         rRotZ = THREE.MathUtils.lerp(idleRRotZ, 0.88, w);
       } else {
-        rPosX = THREE.MathUtils.lerp(idleRPosX, 0.43, w);
-        rPosY = THREE.MathUtils.lerp(idleRPosY, atkDir === 'high' ? 0.02 : atkDir === 'low' ? -0.34 : -0.12, w);
+        rPosX = THREE.MathUtils.lerp(idleRPosX, 0.46, w);
+        rPosY = THREE.MathUtils.lerp(idleRPosY, atkDir === 'high' ? -0.05 : atkDir === 'low' ? -0.33 : -0.18, w);
         rPosZ = THREE.MathUtils.lerp(idleRPosZ, -0.38, w);
-        rRotX = THREE.MathUtils.lerp(idleRRotX, 0.54 * heavyScale, w);
-        rRotY = THREE.MathUtils.lerp(idleRRotY, -0.42, w);
-        rRotZ = THREE.MathUtils.lerp(idleRRotZ, -0.72 * heavyScale, w);
+        rRotX = THREE.MathUtils.lerp(idleRRotX, 0.24 * heavyScale, w);
+        rRotY = THREE.MathUtils.lerp(idleRRotY, -0.68, w);
+        rRotZ = THREE.MathUtils.lerp(idleRRotZ, -1.12 * heavyScale, w);
       }
       bladeMat.emissiveIntensity = 0.24 + w * 0.45;
     } else if (fighter.phase === 'ACTIVE') {
       const swing = smootherstep(p);
       if (isThrust) {
-        rPosX = THREE.MathUtils.lerp(0.35, 0.08, swing);
-        rPosY = THREE.MathUtils.lerp(-0.24, atkDir === 'high' ? -0.08 : atkDir === 'low' ? -0.31 : -0.17, swing);
-        rPosZ = THREE.MathUtils.lerp(-0.26, -0.8, swing);
-        rRotX = THREE.MathUtils.lerp(0.04, -0.1, swing);
-        rRotY = THREE.MathUtils.lerp(0.06, 0.14, swing);
-        slashOpacity = Math.sin(p * Math.PI) * 0.26;
+        rPosX = THREE.MathUtils.lerp(0.34, 0.05, swing);
+        rPosY = THREE.MathUtils.lerp(-0.24, atkDir === 'high' ? -0.07 : atkDir === 'low' ? -0.3 : -0.16, swing);
+        rPosZ = THREE.MathUtils.lerp(-0.22, -0.84, swing);
+        rRotX = THREE.MathUtils.lerp(0.03, -0.08, swing);
+        rRotY = THREE.MathUtils.lerp(0.08, 0.1, swing);
+        rRotZ = THREE.MathUtils.lerp(0.04, -0.04, swing);
+        slashOpacity = Math.sin(p * Math.PI) * 0.28;
         fpSlashMesh.position.set(0.02, -0.12, -0.95);
         fpSlashMesh.rotation.set(Math.PI * 0.42, 0.1, 0);
         fpSlashMesh.scale.set(0.65, 1.35, 1);
+      } else if (isVertical) {
+        rPosX = THREE.MathUtils.lerp(0.06, 0.02, swing);
+        rPosY = THREE.MathUtils.lerp(0.14, -0.36, swing);
+        rPosZ = THREE.MathUtils.lerp(-0.34, -0.62, swing);
+        rRotX = THREE.MathUtils.lerp(0.72, -0.78, swing);
+        rRotY = THREE.MathUtils.lerp(0.02, 0.04, swing);
+        rRotZ = THREE.MathUtils.lerp(0.04, -0.06, swing);
+        slashOpacity = Math.sin(p * Math.PI) * (isHeavy ? 0.8 : 0.64);
+        fpSlashMesh.position.set(0.02, -0.08, -0.82);
+        fpSlashMesh.rotation.set(0.12, Math.PI * 0.46, Math.PI * 0.5);
+        fpSlashMesh.scale.set(1.08, 1.08, 1);
+      } else if (isDiagonal) {
+        rPosX = THREE.MathUtils.lerp(0.42, -0.22, swing);
+        rPosY = THREE.MathUtils.lerp(0.06, -0.3, swing);
+        rPosZ = THREE.MathUtils.lerp(-0.36, -0.58, swing);
+        rRotX = THREE.MathUtils.lerp(0.52, -0.52, swing);
+        rRotY = THREE.MathUtils.lerp(-0.32, 0.68, swing);
+        rRotZ = THREE.MathUtils.lerp(-0.66, 0.82, swing);
+        slashOpacity = Math.sin(p * Math.PI) * (isHeavy ? 0.78 : 0.62);
+        slashRotZ = THREE.MathUtils.lerp(0.55, -0.45, swing);
+        fpSlashMesh.position.set(0.0, -0.08, -0.82);
+        fpSlashMesh.rotation.set(0.24, -0.05, slashRotZ);
+        fpSlashMesh.scale.setScalar(isHeavy ? 1.18 : 1.0);
       } else if (isBackhand) {
         rPosX = THREE.MathUtils.lerp(-0.24, 0.36, swing);
         rPosY = THREE.MathUtils.lerp(-0.18, atkDir === 'high' ? -0.24 : -0.16, swing);
@@ -505,36 +602,31 @@ export function createFirstPersonViewmodel(
         fpSlashMesh.rotation.set(0.28, 0.08, slashRotZ);
         fpSlashMesh.scale.set(1.0, 0.82, 1);
       } else {
-        rPosX = THREE.MathUtils.lerp(0.43, -0.22, swing);
+        rPosX = THREE.MathUtils.lerp(0.46, -0.3, swing);
         rPosY = THREE.MathUtils.lerp(
-          atkDir === 'high' ? 0.02 : atkDir === 'low' ? -0.32 : -0.12,
-          atkDir === 'high' ? -0.26 : atkDir === 'low' ? -0.18 : -0.25,
+          atkDir === 'high' ? -0.05 : atkDir === 'low' ? -0.32 : -0.18,
+          atkDir === 'high' ? -0.1 : atkDir === 'low' ? -0.32 : -0.2,
           swing
         );
         rPosZ = THREE.MathUtils.lerp(-0.38, -0.58, swing);
-        rRotX = THREE.MathUtils.lerp(0.54, -0.52, swing);
-        rRotY = THREE.MathUtils.lerp(-0.42, 0.72, swing);
-        rRotZ = THREE.MathUtils.lerp(-0.72, 0.84, swing);
+        rRotX = THREE.MathUtils.lerp(0.24, -0.18, swing);
+        rRotY = THREE.MathUtils.lerp(-0.68, 0.86, swing);
+        rRotZ = THREE.MathUtils.lerp(-1.12, 1.18, swing);
         slashOpacity = Math.sin(p * Math.PI) * (isHeavy ? 0.78 : 0.62);
-        slashRotZ =
-          atkDir === 'high'
-            ? THREE.MathUtils.lerp(0.35, -0.55, swing)
-            : atkDir === 'low'
-            ? THREE.MathUtils.lerp(-0.95, -0.15, swing)
-            : THREE.MathUtils.lerp(0.25, -0.5, swing);
+        slashRotZ = THREE.MathUtils.lerp(-0.25, -0.85, swing);
         fpSlashMesh.position.set(0.0, atkDir === 'high' ? 0.04 : atkDir === 'low' ? -0.22 : -0.08, -0.82);
-        fpSlashMesh.rotation.set(0.22, -0.05, slashRotZ);
-        fpSlashMesh.scale.setScalar(isHeavy ? 1.18 : 1.0);
+        fpSlashMesh.rotation.set(0.38, -0.04, slashRotZ);
+        fpSlashMesh.scale.set(1.16, 0.82, 1);
       }
       bladeMat.emissiveIntensity = isHeavy ? 0.95 : 0.68;
     } else if (fighter.phase === 'RECOVERY') {
       const rec = smootherstep(p);
-      rPosX = THREE.MathUtils.lerp(isBackhand ? 0.34 : -0.08, idleRPosX, rec);
-      rPosY = THREE.MathUtils.lerp(-0.29, idleRPosY, rec);
-      rPosZ = THREE.MathUtils.lerp(-0.54, idleRPosZ, rec);
-      rRotX = THREE.MathUtils.lerp(-0.3, idleRRotX, rec);
-      rRotY = THREE.MathUtils.lerp(isBackhand ? -0.3 : 0.4, idleRRotY, rec);
-      rRotZ = THREE.MathUtils.lerp(isBackhand ? -0.4 : 0.38, idleRRotZ, rec);
+      rPosX = THREE.MathUtils.lerp(isBackhand ? 0.34 : isVertical ? 0.04 : -0.16, idleRPosX, rec);
+      rPosY = THREE.MathUtils.lerp(isVertical ? -0.34 : -0.29, idleRPosY, rec);
+      rPosZ = THREE.MathUtils.lerp(-0.56, idleRPosZ, rec);
+      rRotX = THREE.MathUtils.lerp(isVertical ? -0.62 : -0.28, idleRRotX, rec);
+      rRotY = THREE.MathUtils.lerp(isBackhand ? -0.3 : isVertical ? 0.04 : 0.42, idleRRotY, rec);
+      rRotZ = THREE.MathUtils.lerp(isBackhand ? -0.4 : isVertical ? -0.05 : 0.44, idleRRotZ, rec);
       slashOpacity = (1 - rec) * 0.14;
       bladeMat.emissiveIntensity = 0.16;
     } else if (fighter.phase === 'STUNNED') {
@@ -551,7 +643,6 @@ export function createFirstPersonViewmodel(
       bladeMat.emissiveIntensity = 0;
     } else if (fighter.isGuarding) {
       if (activeEra === 'sengoku') {
-        // Uke-nagashi / Yari diagonal blade parry directly across front viewport
         rPosX = 0.06;
         rPosY = guardDir === 'high' ? -0.05 : guardDir === 'low' ? -0.28 : -0.15;
         rPosZ = -0.46;
@@ -564,7 +655,6 @@ export function createFirstPersonViewmodel(
         lRotZ = -0.35;
         bladeMat.emissiveIntensity = 0.34;
       } else {
-        // Raised Roman Scutum or Javanese Tameng peripheral guard
         lPosX = -0.13;
         lPosY = guardDir === 'high' ? -0.08 : guardDir === 'low' ? -0.26 : -0.16;
         lPosZ = -0.44;
@@ -575,9 +665,35 @@ export function createFirstPersonViewmodel(
         rPosZ = -0.38;
         rRotX = 0.22;
       }
-    } else {
+    } else if ((fighter.deflectTimer ?? 0) <= 0.01) {
       bladeMat.emissiveIntensity = 0.12;
     }
+
+    // Two-handed Sengoku left support arm subtly mirrors hilt track during non-shield stances
+    if (
+      activeEra === 'sengoku' &&
+      !fighter.isGuarding &&
+      (fighter.deflectTimer ?? 0) <= 0.01 &&
+      fighter.phase !== 'KO' &&
+      fighter.phase !== 'STUNNED'
+    ) {
+      lPosX = THREE.MathUtils.clamp(rPosX - 0.44, -0.44, -0.04);
+      lPosY = THREE.MathUtils.clamp(rPosY - 0.07, -0.44, -0.02);
+      lPosZ = THREE.MathUtils.clamp(rPosZ - 0.02, -0.68, -0.34);
+      lRotX = rRotX * 0.45;
+      lRotY = 0.24 + rRotY * 0.22;
+      lRotZ = -0.16 + rRotZ * 0.25;
+    }
+
+    // Weapon mass & tip-inertia follow-through calibrated to blade weight
+    const massFactor = isThrustWeapon || isHeavy ? 0.085 : 0.055;
+    const targetLagX = THREE.MathUtils.clamp((prevRRotX - rRotX) * 0.18, -0.16, 0.16);
+    const targetLagZ = THREE.MathUtils.clamp((prevRRotZ - rRotZ) * 0.18, -0.18, 0.18);
+    prevRRotX = rRotX;
+    prevRRotZ = rRotZ;
+    curLagX = smoothDampFp(curLagX, targetLagX, 'lagX', massFactor, dt);
+    curLagZ = smoothDampFp(curLagZ, targetLagZ, 'lagZ', massFactor, dt);
+    weaponPivot.rotation.set(-Math.PI * 0.34 + curLagX, 0.08, 0.16 + curLagZ);
 
     const rSmooth = fighter.phase === 'ACTIVE' ? 0.032 : fighter.phase === 'WINDUP' ? 0.055 : 0.095;
     rightArmPivot.position.x = smoothDampFp(rightArmPivot.position.x, rPosX + walkSwayX, 'rx', rSmooth, dt);

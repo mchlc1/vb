@@ -4,10 +4,13 @@ import {
   AdaptiveCalibrationTracker,
   GestureStateMachine,
   TemporalLandmarkFilter,
+  classifyCvGuardDirection,
+  classifyCvStrike,
   classifyHandPose,
   computeArmTrackingAngles,
   computeBodyMoveDir,
   computeCombinedBodyMoveDir,
+  computeCvEvadeAndStrafe,
   computePoseConfidence,
   computeSkeletonForwardDir,
   evaluateArmGestures,
@@ -107,7 +110,7 @@ test('computeArmTrackingAngles raises sword arm when wrist is high and lowers wh
   );
 });
 
-test('computeArmTrackingAngles measures wrist velocity for swing detection', () => {
+test('computeArmTrackingAngles measures wrist velocity and forward Z-thrust velocity', () => {
   const shoulder = { x: 0.6, y: 0.45 };
   const elbow = { x: 0.5, y: 0.45 };
   const res = computeArmTrackingAngles(
@@ -120,9 +123,21 @@ test('computeArmTrackingAngles measures wrist velocity for swing detection', () 
     0.033
   );
   assert.ok(res.armSpeed > 5, `Expected brisk armSpeed > 5, got ${res.armSpeed}`);
+
+  // Forward thrust toward camera (Z drops from -0.05 to -0.22 cleanly)
+  const thrustRes = computeArmTrackingAngles(
+    shoulder,
+    elbow,
+    { x: 0.45, y: 0.45, z: -0.22 },
+    undefined,
+    undefined,
+    { x: 0.45, y: 0.45, z: -0.05 },
+    0.033
+  );
+  assert.ok(thrustRes.armSpeed > 3.5, `Expected forward Z thrust armSpeed > 3.5, got ${thrustRes.armSpeed}`);
 });
 
-test('evaluateArmGestures raises shield when hand/arm is raised steady and swings sword on brisk arm swing', () => {
+test('evaluateArmGestures raises shield when hand/arm or off-hand palm is held and swings sword on brisk arm swing', () => {
   // 1. Hand raised steady above shoulder -> shield raised, no sword swing
   const raisedShield = evaluateArmGestures({
     swordShoulder: { x: 0.6, y: 0.5 },
@@ -161,7 +176,19 @@ test('evaluateArmGestures raises shield when hand/arm is raised steady and swing
   assert.equal(offArmGuard.isShieldRaised, true);
   assert.equal(offArmGuard.shouldSwing, false);
 
-  // 4. Low tracking confidence suppresses false-positive gestures
+  // 4. Dual-hand off-hand open palm raises shield immediately
+  const dualHandGuard = evaluateArmGestures({
+    swordShoulder: { x: 0.6, y: 0.5 },
+    swordWrist: { x: 0.5, y: 0.7 },
+    armSpeed: 0.4,
+    isOpenPalm: false,
+    offHandOpenPalm: true,
+    isFist: true,
+    justClosedFist: false,
+  });
+  assert.equal(dualHandGuard.isShieldRaised, true);
+
+  // 5. Low tracking confidence suppresses false-positive gestures
   const lowConf = evaluateArmGestures({
     swordShoulder: { x: 0.6, y: 0.5 },
     swordWrist: { x: 0.38, y: 0.48 },
@@ -266,4 +293,54 @@ test('GestureStateMachine enforces guard hysteresis, strike cooldown, and low-co
   // Compute pose confidence helper sanity
   assert.ok(computePoseConfidence([{ x: 0.5, y: 0.5, visibility: 0.9 }, { x: 0.4, y: 0.5, visibility: 0.7 }]) > 0.75);
 });
+
+test('classifyCvStrike & classifyCvGuardDirection resolve directional attack patterns and guard heights', () => {
+  const horizMid = classifyCvStrike({ vx: 2.2, vy: 0.15, wristY: 0.47, shoulderY: 0.48 });
+  assert.equal(horizMid.pattern, 'horizontal');
+  assert.equal(horizMid.direction, 'mid');
+
+  const vertHigh = classifyCvStrike({ vx: 0.2, vy: 2.3, wristY: 0.25, shoulderY: 0.48 });
+  assert.equal(vertHigh.pattern, 'vertical');
+  assert.equal(vertHigh.direction, 'high');
+
+  const diagLow = classifyCvStrike({ vx: 1.5, vy: 1.3, wristY: 0.65, shoulderY: 0.48 });
+  assert.equal(diagLow.pattern, 'diagonal');
+  assert.equal(diagLow.direction, 'low');
+
+  const forwardThrust = classifyCvStrike({ vx: 0.2, vy: 0.1, vz: -2.4, wristY: 0.48, shoulderY: 0.48 });
+  assert.equal(forwardThrust.pattern, 'thrust');
+
+  assert.equal(classifyCvGuardDirection(0.28, 0.48, 0.26), 'high');
+  assert.equal(classifyCvGuardDirection(0.47, 0.48, 0.26), 'mid');
+  assert.equal(classifyCvGuardDirection(0.62, 0.48, 0.26), 'low');
+});
+
+test('computeCvEvadeAndStrafe detects controlled sidestep and crisp torso slip evade', () => {
+  const neutral = computeCvEvadeAndStrafe({
+    leftShoulder: { x: 0.62, y: 0.42 },
+    rightShoulder: { x: 0.38, y: 0.42 },
+    prevCenterX: 0.5,
+    dtSec: 0.033,
+  });
+  assert.equal(neutral.strafeDir, 0);
+  assert.equal(neutral.shouldEvade, false);
+
+  const gentleTilt = computeCvEvadeAndStrafe({
+    leftShoulder: { x: 0.62, y: 0.46 },
+    rightShoulder: { x: 0.38, y: 0.415 },
+    prevCenterX: 0.5,
+    dtSec: 0.033,
+  });
+  assert.ok(gentleTilt.strafeDir > 0.2, `Expected sidestep strafeDir > 0.2, got ${gentleTilt.strafeDir}`);
+  assert.equal(gentleTilt.shouldEvade, false);
+
+  const crispSlip = computeCvEvadeAndStrafe({
+    leftShoulder: { x: 0.62, y: 0.5 },
+    rightShoulder: { x: 0.38, y: 0.4 },
+    prevCenterX: 0.5,
+    dtSec: 0.033,
+  });
+  assert.equal(crispSlip.shouldEvade, true);
+});
+
 

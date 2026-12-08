@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
+import posterImg from '../assets/images/colosseum_game_poster_1795782262839.jpg';
 
 interface AuditModalProps {
   onClose: () => void;
+  onOpenGuideBook?: () => void;
 }
 
-const POSTER_SRC = '/src/assets/images/colosseum_game_poster_1795782262839.jpg';
-
-export const AuditModal: React.FC<AuditModalProps> = ({ onClose }) => {
+export const AuditModal: React.FC<AuditModalProps> = ({ onClose, onOpenGuideBook }) => {
   const [activeTab, setActiveTab] = useState<'poster' | 'audit'>('poster');
 
   return (
@@ -20,14 +20,14 @@ export const AuditModal: React.FC<AuditModalProps> = ({ onClose }) => {
         <div className="flex flex-wrap items-start justify-between gap-4 mb-5">
           <div>
             <h2 id="audit-modal-title" className="font-display text-2xl font-bold text-amber-50">
-              AETHER BLADE: ROME 80 AD
+              AETHER BLADE · TIGA ERA
             </h2>
             <p className="text-xs text-amber-300/80 mt-1">
-              Poster Resmi, Deskripsi Permainan &amp; Audit Sinkronisasi 3D
+              Poster Resmi, Deskripsi Permainan &amp; Audit Sinkronisasi 3D + CV V3
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <div role="tablist" aria-label="Info sections" className="flex rounded-md border border-amber-900/70 bg-[#1c120a] p-0.5">
               <button
                 type="button"
@@ -57,6 +57,17 @@ export const AuditModal: React.FC<AuditModalProps> = ({ onClose }) => {
               </button>
             </div>
 
+            {onOpenGuideBook && (
+              <button
+                type="button"
+                data-testid="audit-to-guidebook-btn"
+                onClick={onOpenGuideBook}
+                className="px-3 py-1.5 rounded-md border border-amber-500/70 bg-[#27180c] hover:border-amber-300 text-xs font-semibold text-amber-200 cursor-pointer transition-colors"
+              >
+                Guide Book →
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onClose}
@@ -73,34 +84,41 @@ export const AuditModal: React.FC<AuditModalProps> = ({ onClose }) => {
             <div className="flex flex-col gap-2.5">
               <div className="overflow-hidden rounded-md border border-amber-800/70 bg-[#1a1109]">
                 <img
-                  src={POSTER_SRC}
-                  alt="Poster resmi game Aether Blade: Rome 80 AD di Colosseum"
+                  src={posterImg}
+                  alt="Poster resmi game Aether Blade di Colosseum Roma 80 M"
                   referrerPolicy="no-referrer"
                   className="w-full h-auto block object-cover"
                 />
               </div>
               <a
-                href={POSTER_SRC}
-                download="aether-blade-rome-80ad-poster.jpg"
+                href={posterImg}
+                download="aether-blade-poster.jpg"
                 className="w-full py-2 px-3 rounded-md bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-bold text-center transition-colors"
               >
                 Download Poster (JPG)
               </a>
+              {onOpenGuideBook && (
+                <button
+                  type="button"
+                  onClick={onOpenGuideBook}
+                  className="w-full py-2 px-3 rounded-md border border-amber-500/65 bg-[#1e130a] hover:border-amber-300 text-amber-200 text-xs font-bold text-center cursor-pointer transition-colors"
+                >
+                  Baca Guide Book Lengkap →
+                </button>
+              )}
             </div>
 
             <div className="space-y-4 text-sm leading-relaxed text-amber-100/90">
               <div>
                 <p className="text-xs font-mono-num tracking-widest text-amber-400 uppercase mb-1">
-                  Darah, Pasir &amp; Kejayaan Abad Pertama
+                  Roma 80 M · Jawa Majapahit · Jepang Sengoku
                 </p>
                 <p>
-                  <strong>Aether Blade: Rome 80 AD</strong> adalah game duel pedang gladiator 3D
-                  berlatar rekonstruksi bersejarah <strong>Colosseum Romawi tahun 80 Masehi</strong>.
-                  Bertarunglah sebagai <strong>Murmillo</strong> berjambul biru menghadapi{' '}
-                  <strong>Secutor</strong> di atas pasir <em>harena</em> yang disinari cahaya sore
-                  keemasan, disaksikan puluhan ribu warga Romawi yang bersorak serta dikawal formasi
-                  legiun Romawi berbaju zirah <em>lorica segmentata</em> dan pembawa panji elang
-                  emas <em>Aquila</em>.
+                  <strong>Aether Blade</strong> adalah simulasi duel pedang 1v1 biomekanik 3D dengan
+                  sudut pandang <strong>FPP &amp; 3PP</strong>. Bertarunglah melintasi rekonstruksi{' '}
+                  <strong>Colosseum Roma 80 M</strong>, <strong>Kotaraja &amp; Desa Majapahit</strong>,
+                  hingga <strong>Hutan Bambu Sengoku</strong> menjelang senja dengan 10 karakter dan
+                  10 senjata historis.
                 </p>
               </div>
 
@@ -110,30 +128,30 @@ export const AuditModal: React.FC<AuditModalProps> = ({ onClose }) => {
                 </h3>
                 <ul className="space-y-1.5 list-disc pl-5 text-xs sm:text-sm text-amber-100/85">
                   <li>
-                    <strong>Pertarungan Zero-Delay:</strong> Setiap tebasan <em>gladius</em>{' '}
-                    mengikuti fase <code className="text-amber-300">WINDUP → ACTIVE → RECOVERY</code>{' '}
-                    sehingga tumbukan bilah, percikan api, dan suara benturan terjadi tepat saat
-                    pedang mengenai lawan.
+                    <strong>Pertarungan Biomekanik Zero-Delay:</strong> Tebasan horizontal, vertikal,
+                    diagonal, dan tusukan <code className="text-amber-300">WINDUP → ACTIVE → RECOVERY</code>{' '}
+                    dengan percikan adu pedang 3D, feint cancel, sidestep 2D, dan torso evade slip.
                   </li>
                   <li>
-                    <strong>Kontrol Kamera &amp; Lengan Real-Time (Webcam CV):</strong> Maju mendekati
-                    kamera atau condongkan badan ke depan agar karakter ikut maju (dan mundur saat
-                    menjauh/ke kiri), angkat tangan untuk mengangkat perisai <em>scutum</em>, dan
-                    ayunkan lengan untuk menebas dengan pedang.
+                    <strong>Computer Vision V3 (Dual-Hand + Pose):</strong> Deteksi tebasan berarah
+                    Atas/Tengah/Bawah, tusukan Z-depth ke kamera, guard telapak dua tangan, elak
+                    miring bahu, kalibrasi pose netral, serta filter pelacakan adaptif.
                   </li>
                   <li>
-                    <strong>Tangkisan &amp; Perfect Parry:</strong> Mengangkat perisai tepat waktu
-                    mematahkan serangan lawan, memicu <em>stun</em>, dan membuka celah serangan balik.
+                    <strong>Online PvP, Latihan Gerakan &amp; Progresi:</strong> Room multiplayer
+                    real-time, 19 gerakan referensi FPP/3PP, Leveling, Weapon Mastery, dan Ranking ELO.
                   </li>
                 </ul>
               </div>
 
               <div className="border-t border-amber-900/50 pt-3 text-xs text-amber-200/80">
-                <strong>Kontrol Keyboard &amp; Mouse:</strong>{' '}
-                <span className="font-mono-num">A / D</span> Maju-Mundur ·{' '}
-                <span className="font-mono-num">Shift</span> Dash ·{' '}
-                <span className="font-mono-num">Space / Klik Kiri</span> Tebas ·{' '}
-                <span className="font-mono-num">E / Klik Kanan</span> Perisai
+                <strong>Kontrol Cepat:</strong>{' '}
+                <span className="font-mono-num">A/D</span> Maju-Mundur ·{' '}
+                <span className="font-mono-num">Z/X</span> Step ·{' '}
+                <span className="font-mono-num">G</span> Elak ·{' '}
+                <span className="font-mono-num">W/S</span> Arah ·{' '}
+                <span className="font-mono-num">Space/T</span> Tebas/Tusuk ·{' '}
+                <span className="font-mono-num">E</span> Parry
               </div>
             </div>
           </div>
@@ -167,38 +185,33 @@ export const AuditModal: React.FC<AuditModalProps> = ({ onClose }) => {
 
             <section className="border-b border-amber-900/50 pb-4">
               <h3 className="font-display text-base font-bold text-amber-300 mb-2">
-                2. How This Build Fixes Hit Synchronization
+                2. How This Build Fixes Synchronization &amp; CV V3
               </h3>
               <ul className="space-y-2 text-amber-100/85 list-disc pl-5">
                 <li>
-                  <strong>Phase-Locked Hitboxes:</strong> Every strike runs through deterministic{' '}
-                  <code className="text-amber-300">WINDUP (85ms) → ACTIVE (100ms) → RECOVERY (175ms)</code>{' '}
-                  phases so damage, sparks, and audio fire at the exact frame the blade connects.
+                  <strong>Phase-Locked Biomechanical Hitboxes:</strong> Every strike runs through
+                  deterministic <code className="text-amber-300">WINDUP → ACTIVE → RECOVERY</code>{' '}
+                  phases with ankle/wrist articulation, FPP blade inertia, and synchronized spark
+                  bursts on sword clash and parry.
                 </li>
                 <li>
-                  <strong>Parallel Lite Vision Pipeline:</strong> Uses{' '}
-                  <code className="text-amber-300">modelComplexity: 0</code>, parallel{' '}
-                  <code className="text-amber-300">Promise.all</code> inference for Hands + Pose,
-                  raised-hand shield detection, and velocity-based arm swing strikes.
+                  <strong>Parallel Lite Vision Pipeline V3:</strong> Uses{' '}
+                  <code className="text-amber-300">modelComplexity: 0</code>, dual-hand detection,
+                  One-Euro velocity-adaptive landmark smoothing, directional strike &amp; Z-thrust
+                  classification, and shoulder-tilt torso slip evade.
                 </li>
               </ul>
             </section>
 
             <section>
               <h3 className="font-display text-base font-bold text-emerald-400 mb-2">
-                3. 80 AD Colosseum 3D Upgrades
+                3. Multi-Era 3D Optimization
               </h3>
               <ul className="space-y-2 text-amber-100/85 list-disc pl-5">
                 <li>
-                  <strong>Historical Gladiators &amp; Legionaries:</strong> Articulated Murmillo
-                  and Secutor rigs with bronze helmets, <em>gladius</em> swords, curved{' '}
-                  <em>scutum</em> shields, flanked by organized Roman legionaries and Aquila eagle
-                  bearers.
-                </li>
-                <li>
-                  <strong>Flavian Amphitheatre Reconstruction:</strong> 3-tier travertine arches,
-                  vaulted portals, ~720 instanced cheering spectators, golden afternoon light, and
-                  floating dust motes.
+                  <strong>Instanced &amp; Pooled Rendering:</strong> Instanced spectators, bamboo
+                  groves, pooled sparks &amp; shockwave rings, plus live quality scaling and FPS
+                  telemetry.
                 </li>
               </ul>
             </section>

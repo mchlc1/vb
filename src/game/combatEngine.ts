@@ -4,11 +4,12 @@ import {
   getWeaponSpec,
   type AttackDirection,
   type AttackKind,
+  type AttackPattern,
   type WeaponId,
 } from './weapons.ts';
 
 export type GameScreenState = 'title' | 'playing' | 'paused' | 'gameover';
-export type DuelMode = 'solo' | 'multiplayer';
+export type DuelMode = 'solo' | 'multiplayer' | 'reference';
 
 export type CombatPhase =
   | 'IDLE'
@@ -19,6 +20,30 @@ export type CombatPhase =
   | 'KO';
 
 export type BotPolicy = 'RUSHER' | 'COUNTER' | 'FEINT';
+
+export type MovementStateId =
+  | 'IDLE_STANCE'
+  | 'WALK_FORWARD'
+  | 'ADVANCE'
+  | 'RETREAT'
+  | 'STRAFE_LEFT'
+  | 'STRAFE_RIGHT'
+  | 'DIAGONAL_MOVE'
+  | 'REPOSITION_DASH'
+  | 'STOP_RECOVER'
+  | 'GUARD_HIGH'
+  | 'GUARD_MID'
+  | 'GUARD_LOW'
+  | 'DEFLECT_PARRY'
+  | 'EVADE_SLIP'
+  | 'ATK_HORIZONTAL'
+  | 'ATK_VERTICAL'
+  | 'ATK_DIAGONAL'
+  | 'ATK_THRUST'
+  | 'FEINT_CANCEL'
+  | 'RECOVER_STANCE'
+  | 'STUNNED'
+  | 'KO';
 
 export type CombatEventType =
   | 'COUNTDOWN_TICK'
@@ -33,6 +58,7 @@ export type CombatEventType =
   | 'PERFECT_PARRY'
   | 'GUARD_BREAK'
   | 'FEINT'
+  | 'EVADE'
   | 'WHIFF'
   | 'DASH'
   | 'VICTORY'
@@ -46,6 +72,7 @@ export interface CombatEvent {
   y: number;
   heavy?: boolean;
   direction?: AttackDirection;
+  pattern?: AttackPattern;
 }
 
 export interface FighterState {
@@ -54,7 +81,9 @@ export interface FighterState {
   character: CharacterId;
   weapon: WeaponId;
   x: number;
+  z: number;
   vx: number;
+  vz: number;
   hp: number;
   maxHp: number;
   ghostHp: number;
@@ -70,14 +99,24 @@ export interface FighterState {
   parryCooldown: number;
   attackDirection: AttackDirection;
   attackKind: AttackKind;
+  attackPattern: AttackPattern;
   feintCooldown: number;
+  feintVisualTimer: number;
+  deflectTimer: number;
+  evadeTimer: number;
+  evadeDir: -1 | 0 | 1;
+  evadeCooldown: number;
+  stopRecoveryTimer: number;
+  prevSpeedNorm: number;
   comboStep: number;
   hitFlashTimer: number;
   invulnTimer: number;
   walkDistance: number;
+  strafeDistance: number;
   attackBufferTimer: number;
   heavyBuffered: boolean;
   bufferedDirection: AttackDirection;
+  bufferedPattern?: AttackPattern;
   dashCooldown: number;
 }
 
@@ -211,11 +250,14 @@ export interface DuelState {
 }
 
 export interface PlayerActionInputs {
-  moveDir: number; // -1 (left) .. 0 .. +1 (right)
+  moveDir: number; // -1 (back/left) .. 0 .. +1 (forward/right)
+  strafeDir?: number; // -1 (sidestep left) .. 0 .. +1 (sidestep right)
   attackJustPressed: boolean;
   guardHeld: boolean;
   dashJustPressed: boolean;
+  evadeJustPressed?: boolean;
   attackDirection?: AttackDirection;
+  attackPattern?: AttackPattern;
   heavyAttackJustPressed?: boolean;
   feintJustPressed?: boolean;
 }
@@ -228,6 +270,7 @@ export interface StepInputs extends PlayerActionInputs {
 }
 
 export const ARENA_HALF_WIDTH = 6.2;
+export const ARENA_HALF_DEPTH = 2.2;
 export const MIN_FIGHTER_SEPARATION = 1.32;
 export const STRIKE_RANGE = 2.48;
 
@@ -242,6 +285,63 @@ export const BOT_RECOVERY_DURATION = 0.24;
 export const PERFECT_PARRY_WINDOW = 0.26;
 export const ATTACK_BUFFER_WINDOW = 0.13;
 export const FEINT_STAMINA_COST = 9;
+export const EVADE_STAMINA_COST = 14;
+
+export function resolveAttackPattern(
+  requested: AttackPattern | undefined,
+  direction: AttackDirection,
+  weapon: WeaponId,
+  comboStep: number
+): AttackPattern {
+  if (requested) return requested;
+  const spec = getWeaponSpec(weapon);
+  if (spec.style === 'thrust') return 'thrust';
+  if (direction === 'high') return 'vertical';
+  if (direction === 'low') return 'diagonal';
+  return comboStep === 1 ? 'diagonal' : 'horizontal';
+}
+
+export function classifyFighterMovementState(
+  fighter: FighterState,
+  facingSign: 1 | -1 = 1
+): MovementStateId {
+  if (fighter.phase === 'KO') return 'KO';
+  if (fighter.phase === 'STUNNED') return 'STUNNED';
+  if ((fighter.evadeTimer ?? 0) > 0.02) return 'EVADE_SLIP';
+  if ((fighter.deflectTimer ?? 0) > 0.02) return 'DEFLECT_PARRY';
+  if ((fighter.feintVisualTimer ?? 0) > 0.02 && fighter.phase === 'IDLE') return 'FEINT_CANCEL';
+
+  if (fighter.phase === 'WINDUP' || fighter.phase === 'ACTIVE') {
+    const pattern = fighter.attackPattern ?? 'horizontal';
+    if (pattern === 'thrust') return 'ATK_THRUST';
+    if (pattern === 'vertical') return 'ATK_VERTICAL';
+    if (pattern === 'diagonal') return 'ATK_DIAGONAL';
+    return 'ATK_HORIZONTAL';
+  }
+  if (fighter.phase === 'RECOVERY') return 'RECOVER_STANCE';
+
+  if (fighter.isGuarding) {
+    if (fighter.guardDirection === 'high') return 'GUARD_HIGH';
+    if (fighter.guardDirection === 'low') return 'GUARD_LOW';
+    return 'GUARD_MID';
+  }
+
+  const fwd = fighter.vx * facingSign;
+  const lat = fighter.vz ?? 0;
+  const speed = Math.hypot(fighter.vx, lat);
+
+  if (fighter.invulnTimer > 0.04 && speed > 6.5) return 'REPOSITION_DASH';
+  if ((fighter.stopRecoveryTimer ?? 0) > 0.03 && speed < 1.8) return 'STOP_RECOVER';
+
+  if (Math.abs(fwd) > 0.7 && Math.abs(lat) > 0.7) return 'DIAGONAL_MOVE';
+  if (Math.abs(lat) > Math.abs(fwd) && Math.abs(lat) > 0.55) {
+    return lat * facingSign < 0 ? 'STRAFE_LEFT' : 'STRAFE_RIGHT';
+  }
+  if (fwd > 3.6) return 'ADVANCE';
+  if (fwd > 0.45) return 'WALK_FORWARD';
+  if (fwd < -0.45) return 'RETREAT';
+  return 'IDLE_STANCE';
+}
 
 function createFighter(
   id: 'player' | 'bot',
@@ -252,13 +352,17 @@ function createFighter(
   isHuman = id === 'player'
 ): FighterState {
   const maxHp = isHuman ? getCharacterSpec(character).maxHp : botMaxHp;
+  const defaultPattern: AttackPattern =
+    getWeaponSpec(weapon).style === 'thrust' ? 'thrust' : 'horizontal';
   return {
     id,
     isHuman,
     character,
     weapon,
     x,
+    z: 0,
     vx: 0,
+    vz: 0,
     hp: maxHp,
     maxHp,
     ghostHp: maxHp,
@@ -274,11 +378,20 @@ function createFighter(
     parryCooldown: 0,
     attackDirection: 'mid',
     attackKind: 'light',
+    attackPattern: defaultPattern,
     feintCooldown: 0,
+    feintVisualTimer: 0,
+    deflectTimer: 0,
+    evadeTimer: 0,
+    evadeDir: 0,
+    evadeCooldown: 0,
+    stopRecoveryTimer: 0,
+    prevSpeedNorm: 0,
     comboStep: 0,
     hitFlashTimer: 0,
     invulnTimer: 0,
     walkDistance: 0,
+    strafeDistance: 0,
     attackBufferTimer: 0,
     heavyBuffered: false,
     bufferedDirection: 'mid',
@@ -330,6 +443,7 @@ export function createInitialDuelState(
       : botWeapon;
   const diffSpec = getDifficultySpec(difficulty);
 
+  const startHalfDist = mode === 'reference' ? 1.05 : 2.3;
   return {
     screen,
     mode,
@@ -339,10 +453,10 @@ export function createInitialDuelState(
     cameraWaitElapsed: 0,
     countdownTimer: waitForCamera ? 0 : Math.max(0, countdownSeconds),
     lastCountdownTick: waitForCamera ? 0 : Math.ceil(Math.max(0, countdownSeconds)),
-    player: createFighter('player', -2.3, playerWeapon, playerCharacter, diffSpec.botMaxHp, true),
+    player: createFighter('player', -startHalfDist, playerWeapon, playerCharacter, diffSpec.botMaxHp, true),
     bot: createFighter(
       'bot',
-      2.3,
+      startHalfDist,
       resolvedBotWeapon,
       resolvedBotChar,
       diffSpec.botMaxHp,
@@ -505,19 +619,23 @@ function startAttack(
   isCounterBonus = false,
   staminaCost = 14,
   direction: AttackDirection = 'mid',
-  kind: AttackKind = 'light'
+  kind: AttackKind = 'light',
+  requestedPattern?: AttackPattern
 ): boolean {
   if (fighter.phase !== 'IDLE' && fighter.phase !== 'RECOVERY') return false;
   if (fighter.stamina < staminaCost) return false;
 
+  const pattern = resolveAttackPattern(requestedPattern, direction, fighter.weapon, fighter.comboStep);
   fighter.stamina = Math.max(0, fighter.stamina - staminaCost);
   fighter.phase = 'WINDUP';
   fighter.phaseTimer = 0;
   fighter.phaseDuration = isCounterBonus ? windupDuration * 0.78 : windupDuration;
   fighter.hasRegisteredHit = false;
   fighter.isGuarding = false;
+  fighter.evadeTimer = 0;
   fighter.attackDirection = direction;
   fighter.attackKind = kind;
+  fighter.attackPattern = pattern;
   fighter.comboStep = kind === 'heavy' ? 2 : (fighter.comboStep + 1) % 3;
   return true;
 }
@@ -534,7 +652,9 @@ function tryFeintCancel(state: DuelState, fighter: FighterState, opponent: Fight
   fighter.phaseDuration = 0;
   fighter.hasRegisteredHit = false;
   fighter.feintCooldown = 0.28;
+  fighter.feintVisualTimer = 0.28;
   fighter.vx *= 0.35;
+  fighter.vz *= 0.4;
 
   state.events.push({
     type: 'FEINT',
@@ -542,11 +662,12 @@ function tryFeintCancel(state: DuelState, fighter: FighterState, opponent: Fight
     x: fighter.x,
     y: 1.55,
     direction: fighter.attackDirection,
+    pattern: fighter.attackPattern,
   });
 
   // In solo mode, feinting close to an observant AI can bait out a defensive reaction
   if (state.mode === 'solo' && fighter.id === 'player' && opponent.phase === 'IDLE') {
-    const dist = Math.abs(fighter.x - opponent.x);
+    const dist = Math.hypot(fighter.x - opponent.x, (fighter.z ?? 0) - (opponent.z ?? 0));
     if (dist <= 3.1 && state.botAi.decisionTimer > 0.04) {
       state.botAi.decisionTimer = 0.04;
     }
@@ -592,6 +713,10 @@ export function getEffectiveStrikeReach(
   } else if (attacker.attackDirection === 'low') {
     reach += weaponSpec.moveset.lowReachBonus;
   }
+  if (attacker.attackPattern === 'thrust' && weaponSpec.style !== 'thrust') {
+    // Explicit forward sword lunge/thrust extends linear reach slightly vs sweeping cuts
+    reach += 0.16;
+  }
   if (attacker.attackKind === 'heavy') {
     reach += 0.14;
   }
@@ -617,7 +742,16 @@ function resolveStrikeImpact(
 
   const weaponSpec = getWeaponSpec(attacker.weapon);
   const effectiveRange = getEffectiveStrikeReach(attacker, defender, strikeRange);
-  const dist = Math.abs(attacker.x - defender.x);
+  const dx = attacker.x - defender.x;
+  const dz = (attacker.z ?? 0) - (defender.z ?? 0);
+  const dist = Math.hypot(dx, dz);
+  const lateralOffset = Math.abs(dz);
+  const maxLateralHitWindow =
+    attacker.attackPattern === 'thrust'
+      ? 0.72
+      : attacker.attackPattern === 'vertical'
+      ? 0.86
+      : 1.24;
   const contactX = (attacker.x + defender.x) * 0.5;
   const contactY =
     attacker.attackDirection === 'high'
@@ -626,12 +760,13 @@ function resolveStrikeImpact(
       ? 0.95
       : 1.45;
 
-  if (dist > effectiveRange || defender.invulnTimer > 0) {
+  if (dist > effectiveRange || lateralOffset > maxLateralHitWindow || defender.invulnTimer > 0) {
     state.events.push({
       type: 'WHIFF',
       x: attacker.x + (attacker.id === 'player' ? 1.1 : -1.1),
       y: contactY,
       direction: attacker.attackDirection,
+      pattern: attacker.attackPattern,
     });
     return;
   }
@@ -662,6 +797,7 @@ function resolveStrikeImpact(
 
       defender.stamina = Math.min(defender.maxStamina, defender.stamina + 28);
       defender.hitFlashTimer = 0.08;
+      defender.deflectTimer = 0.28;
       state.hitstopTimer = 0.068;
       state.cameraTrauma = Math.min(1, state.cameraTrauma + 0.58);
 
@@ -675,7 +811,7 @@ function resolveStrikeImpact(
         state.stats.p2CurrentCombo += 1;
         state.stats.p2MaxCombo = Math.max(state.stats.p2MaxCombo, state.stats.p2CurrentCombo);
         state.stats.p2ComboResetTimer = 3.2;
-      } else {
+      } else if (state.mode === 'solo') {
         // Bot punishes immediately after parrying the player
         state.botAi.decisionTimer = 0.08;
       }
@@ -687,6 +823,7 @@ function resolveStrikeImpact(
         y: contactY,
         heavy: true,
         direction: attacker.attackDirection,
+        pattern: attacker.attackPattern,
       });
       return;
     }
@@ -708,6 +845,7 @@ function resolveStrikeImpact(
     defender.hp = Math.max(0, defender.hp - chipDamage);
     defender.stamina = Math.max(0, defender.stamina - blockStaminaCost);
     defender.hitFlashTimer = 0.05;
+    defender.deflectTimer = 0.24;
     defender.vx = defender.id === 'player' ? (isHeavy ? -4.8 : -3.0) : isHeavy ? 4.8 : 3.0;
     attacker.vx = attacker.id === 'player' ? -1.6 : 1.6;
 
@@ -733,6 +871,7 @@ function resolveStrikeImpact(
         y: contactY,
         heavy: true,
         direction: attacker.attackDirection,
+        pattern: attacker.attackPattern,
       });
       return;
     }
@@ -747,6 +886,7 @@ function resolveStrikeImpact(
       y: contactY,
       heavy: isHeavy,
       direction: attacker.attackDirection,
+      pattern: attacker.attackPattern,
     });
     return;
   }
@@ -1057,6 +1197,7 @@ function applyHumanFighterInputs(
   const charSpec = getCharacterSpec(fighter.character);
   const weaponSpec = getWeaponSpec(fighter.weapon);
   const requestedDir: AttackDirection = inputs.attackDirection ?? 'mid';
+  const strafeInput = Math.max(-1, Math.min(1, inputs.strafeDir ?? 0));
 
   if (fighter.phase === 'IDLE' && !fighter.isGuarding) {
     fighter.stamina = Math.min(
@@ -1074,10 +1215,12 @@ function applyHumanFighterInputs(
     fighter.attackBufferTimer = ATTACK_BUFFER_WINDOW;
     fighter.heavyBuffered = true;
     fighter.bufferedDirection = requestedDir;
+    fighter.bufferedPattern = inputs.attackPattern;
   } else if (inputs.attackJustPressed) {
     fighter.attackBufferTimer = ATTACK_BUFFER_WINDOW;
     fighter.heavyBuffered = false;
     fighter.bufferedDirection = requestedDir;
+    fighter.bufferedPattern = inputs.attackPattern;
   }
 
   if (fighter.phase === 'IDLE' || fighter.phase === 'RECOVERY') {
@@ -1102,6 +1245,35 @@ function applyHumanFighterInputs(
     fighter.isGuarding = false;
   }
 
+  // Torso Evade / Slip (lateral waist lean + off-axis step)
+  if (
+    inputs.evadeJustPressed &&
+    fighter.evadeCooldown <= 0 &&
+    fighter.stamina >= EVADE_STAMINA_COST &&
+    fighter.phase !== 'STUNNED' &&
+    fighter.phase !== 'KO'
+  ) {
+    const slipDir: -1 | 1 =
+      Math.abs(strafeInput) > 0.1
+        ? (Math.sign(strafeInput) as -1 | 1)
+        : fighter.comboStep % 2 === 0
+        ? -1
+        : 1;
+    fighter.stamina -= EVADE_STAMINA_COST;
+    fighter.evadeCooldown = 0.48;
+    fighter.evadeTimer = 0.24;
+    fighter.evadeDir = slipDir;
+    fighter.invulnTimer = Math.max(fighter.invulnTimer, 0.22);
+    fighter.isGuarding = false;
+    fighter.vz += slipDir * facingSign * 4.8;
+    state.events.push({
+      type: 'EVADE',
+      label: 'ELAKAN!',
+      x: fighter.x,
+      y: 1.45,
+    });
+  }
+
   if (
     inputs.dashJustPressed &&
     fighter.dashCooldown <= 0 &&
@@ -1114,6 +1286,9 @@ function applyHumanFighterInputs(
     fighter.dashCooldown = 0.45 * charSpec.dashCooldownMult;
     fighter.invulnTimer = 0.16;
     fighter.vx = dashDir * 12.5 * Math.min(1.15, charSpec.moveSpeedMult);
+    if (Math.abs(strafeInput) > 0.1) {
+      fighter.vz = strafeInput * facingSign * 6.5;
+    }
     fighter.phase = 'IDLE';
     fighter.phaseTimer = 0;
     fighter.isGuarding = false;
@@ -1145,11 +1320,13 @@ function applyHumanFighterInputs(
         counterBonus,
         staminaCost,
         fighter.bufferedDirection,
-        kind
+        kind,
+        fighter.bufferedPattern
       )
     ) {
       fighter.attackBufferTimer = 0;
       fighter.heavyBuffered = false;
+      fighter.bufferedPattern = undefined;
       if (Math.abs(opponent.x - fighter.x) > 1.75) {
         fighter.vx += facingSign * (kind === 'heavy' ? 4.1 : 3.2);
       }
@@ -1159,13 +1336,31 @@ function applyHumanFighterInputs(
   const maxMoveSpeed =
     (fighter.isGuarding ? 2.6 : fighter.phase === 'IDLE' ? 5.6 : 2.1) *
     charSpec.moveSpeedMult;
-  if (Math.abs(inputs.moveDir) > 0.05 && fighter.phase !== 'STUNNED') {
+  const maxStrafeSpeed = (fighter.isGuarding ? 2.2 : 4.2) * charSpec.moveSpeedMult;
+
+  const hasFwdCmd = Math.abs(inputs.moveDir) > 0.05 && fighter.phase !== 'STUNNED';
+  const hasStrafeCmd = Math.abs(strafeInput) > 0.05 && fighter.phase !== 'STUNNED';
+
+  if (hasFwdCmd) {
     const clampedDir = Math.max(-1, Math.min(1, inputs.moveDir));
     const targetVx = clampedDir * maxMoveSpeed;
     fighter.vx += (targetVx - fighter.vx) * (1 - Math.exp(-16 * dt));
   } else {
     fighter.vx *= Math.exp(-13 * dt);
   }
+
+  if (hasStrafeCmd) {
+    const targetVz = strafeInput * facingSign * maxStrafeSpeed;
+    fighter.vz += (targetVz - fighter.vz) * (1 - Math.exp(-16 * dt));
+  } else {
+    fighter.vz *= Math.exp(-13 * dt);
+  }
+
+  const speedNorm = Math.min(1, Math.hypot(fighter.vx, fighter.vz) / 5.2);
+  if (!hasFwdCmd && !hasStrafeCmd && fighter.prevSpeedNorm >= 0.42 && speedNorm < fighter.prevSpeedNorm - 0.08) {
+    fighter.stopRecoveryTimer = Math.max(fighter.stopRecoveryTimer, 0.26);
+  }
+  fighter.prevSpeedNorm = speedNorm;
 }
 
 export function stepDuelSimulation(
@@ -1270,7 +1465,7 @@ export function stepDuelSimulation(
   const playerChar = getCharacterSpec(player.character);
   const diffSpec = getDifficultySpec(state.difficulty);
 
-  // Cooldowns & Input Buffer Timers
+  // Cooldowns, biomechanical recovery & input buffer timers
   player.invulnTimer = Math.max(0, player.invulnTimer - dt);
   bot.invulnTimer = Math.max(0, bot.invulnTimer - dt);
   player.dashCooldown = Math.max(0, player.dashCooldown - dt);
@@ -1281,6 +1476,18 @@ export function stepDuelSimulation(
   bot.parryCooldown = Math.max(0, bot.parryCooldown - dt);
   player.feintCooldown = Math.max(0, player.feintCooldown - dt);
   bot.feintCooldown = Math.max(0, bot.feintCooldown - dt);
+  player.feintVisualTimer = Math.max(0, (player.feintVisualTimer ?? 0) - dt);
+  bot.feintVisualTimer = Math.max(0, (bot.feintVisualTimer ?? 0) - dt);
+  player.deflectTimer = Math.max(0, (player.deflectTimer ?? 0) - dt);
+  bot.deflectTimer = Math.max(0, (bot.deflectTimer ?? 0) - dt);
+  player.evadeCooldown = Math.max(0, (player.evadeCooldown ?? 0) - dt);
+  bot.evadeCooldown = Math.max(0, (bot.evadeCooldown ?? 0) - dt);
+  player.evadeTimer = Math.max(0, (player.evadeTimer ?? 0) - dt);
+  bot.evadeTimer = Math.max(0, (bot.evadeTimer ?? 0) - dt);
+  if (player.evadeTimer <= 0) player.evadeDir = 0;
+  if (bot.evadeTimer <= 0) bot.evadeDir = 0;
+  player.stopRecoveryTimer = Math.max(0, (player.stopRecoveryTimer ?? 0) - dt);
+  bot.stopRecoveryTimer = Math.max(0, (bot.stopRecoveryTimer ?? 0) - dt);
 
   const staminaEraMult = isMajapahitLocation(state.location)
     ? 0.88
@@ -1293,10 +1500,11 @@ export function stepDuelSimulation(
 
   const playerWeapon = getWeaponSpec(player.weapon);
 
-  // Slot 2: Either Human Player 2 (PvP) or Tactical Bot AI (Solo)
-  if (isPvp) {
+  // Slot 2: Human Player 2 (PvP), Sparring Partner (Reference), or Tactical Bot AI (Solo)
+  if (isPvp || state.mode === 'reference') {
     const p2In: PlayerActionInputs = inputs.p2Inputs ?? {
       moveDir: 0,
+      strafeDir: 0,
       attackJustPressed: false,
       guardHeld: false,
       dashJustPressed: false,
@@ -1312,6 +1520,7 @@ export function stepDuelSimulation(
     updateBotAi(state, dt);
     if (bot.phase !== 'IDLE' || bot.isGuarding) {
       bot.vx *= Math.exp(-10 * dt);
+      bot.vz *= Math.exp(-10 * dt);
     }
   }
 
@@ -1332,21 +1541,23 @@ export function stepDuelSimulation(
         y: 1.4,
         heavy: player.attackKind === 'heavy',
         direction: player.attackDirection,
+        pattern: player.attackPattern,
       });
     }
   );
   const p2Weapon = getWeaponSpec(bot.weapon);
-  const p2Recovery = isPvp
-    ? bot.attackKind === 'heavy'
-      ? p2Weapon.recoveryDuration * p2Weapon.moveset.heavyRecoveryMult
-      : p2Weapon.recoveryDuration
-    : BOT_RECOVERY_DURATION *
-      diffSpec.botRecoveryMult *
-      (bot.attackKind === 'heavy' ? 1.25 : 1.0);
+  const p2Recovery =
+    isPvp || state.mode === 'reference'
+      ? bot.attackKind === 'heavy'
+        ? p2Weapon.recoveryDuration * p2Weapon.moveset.heavyRecoveryMult
+        : p2Weapon.recoveryDuration
+      : BOT_RECOVERY_DURATION *
+        diffSpec.botRecoveryMult *
+        (bot.attackKind === 'heavy' ? 1.25 : 1.0);
   advanceFighterPhase(
     bot,
     dt,
-    isPvp ? p2Weapon.activeDuration : BOT_ACTIVE_DURATION,
+    isPvp || state.mode === 'reference' ? p2Weapon.activeDuration : BOT_ACTIVE_DURATION,
     p2Recovery,
     () => {
       state.events.push({
@@ -1355,16 +1566,18 @@ export function stepDuelSimulation(
         y: 1.4,
         heavy: bot.attackKind === 'heavy',
         direction: bot.attackDirection,
+        pattern: bot.attackPattern,
       });
     }
   );
 
   // Resolve Simultaneous Sword-to-Sword Clash (Adu Pedang) before single-sided hit resolution!
   const p1StrikeRange = playerWeapon.strikeRange + playerChar.rangeBonus;
-  const p2StrikeRange = isPvp
-    ? p2Weapon.strikeRange + getCharacterSpec(bot.character).rangeBonus
-    : Math.max(STRIKE_RANGE, p2Weapon.strikeRange);
-  const fighterDist = Math.abs(player.x - bot.x);
+  const p2StrikeRange =
+    isPvp || state.mode === 'reference'
+      ? p2Weapon.strikeRange + getCharacterSpec(bot.character).rangeBonus
+      : Math.max(STRIKE_RANGE, p2Weapon.strikeRange);
+  const fighterDist = Math.hypot(player.x - bot.x, (player.z ?? 0) - (bot.z ?? 0));
   if (
     player.phase === 'ACTIVE' &&
     bot.phase === 'ACTIVE' &&
@@ -1372,7 +1585,8 @@ export function stepDuelSimulation(
     !bot.hasRegisteredHit &&
     getPhaseProgress(player) >= 0.14 &&
     getPhaseProgress(bot) >= 0.14 &&
-    fighterDist <= Math.max(p1StrikeRange, p2StrikeRange) + 0.12
+    fighterDist <= Math.max(p1StrikeRange, p2StrikeRange) + 0.12 &&
+    Math.abs((player.z ?? 0) - (bot.z ?? 0)) <= 1.15
   ) {
     player.hasRegisteredHit = true;
     bot.hasRegisteredHit = true;
@@ -1382,6 +1596,8 @@ export function stepDuelSimulation(
     bot.phase = 'RECOVERY';
     bot.phaseTimer = 0;
     bot.phaseDuration = 0.22;
+    player.deflectTimer = 0.28;
+    bot.deflectTimer = 0.28;
     player.stamina = Math.max(0, player.stamina - 6);
     bot.stamina = Math.max(0, bot.stamina - 6);
     player.vx = -6.2;
@@ -1402,6 +1618,7 @@ export function stepDuelSimulation(
           : 1.44,
       heavy: true,
       direction: player.attackDirection,
+      pattern: player.attackPattern,
     });
   }
 
@@ -1414,7 +1631,7 @@ export function stepDuelSimulation(
     p1StrikeRange
   );
 
-  if (isPvp) {
+  if (isPvp || state.mode === 'reference') {
     const p2Char = getCharacterSpec(bot.character);
     resolveStrikeImpact(
       state,
@@ -1427,18 +1644,23 @@ export function stepDuelSimulation(
     resolveStrikeImpact(state, bot, player, diffSpec.botDamage, p2StrikeRange);
   }
 
-  // Integrate Positions & Enforce Arena Bounds + Minimum Duelist Spacing
+  // Integrate 2D Planar Positions & Enforce Arena Bounds + Minimum Duelist Spacing
   const prevPx = player.x;
+  const prevPz = player.z ?? 0;
   const prevBx = bot.x;
+  const prevBz = bot.z ?? 0;
   player.x += player.vx * dt;
+  player.z = Math.max(-ARENA_HALF_DEPTH, Math.min(ARENA_HALF_DEPTH, prevPz + (player.vz ?? 0) * dt));
   bot.x += bot.vx * dt;
+  bot.z = Math.max(-ARENA_HALF_DEPTH, Math.min(ARENA_HALF_DEPTH, prevBz + (bot.vz ?? 0) * dt));
 
   player.x = Math.max(-ARENA_HALF_WIDTH, Math.min(ARENA_HALF_WIDTH, player.x));
   bot.x = Math.max(-ARENA_HALF_WIDTH, Math.min(ARENA_HALF_WIDTH, bot.x));
 
-  const separation = bot.x - player.x;
-  if (separation < MIN_FIGHTER_SEPARATION) {
-    const overlap = (MIN_FIGHTER_SEPARATION - separation) * 0.5;
+  const separationX = bot.x - player.x;
+  const separationZ = Math.abs(bot.z - player.z);
+  if (separationX < MIN_FIGHTER_SEPARATION && separationZ < 0.88) {
+    const overlap = (MIN_FIGHTER_SEPARATION - separationX) * 0.5;
     player.x = Math.max(-ARENA_HALF_WIDTH, player.x - overlap);
     bot.x = Math.min(ARENA_HALF_WIDTH, bot.x + overlap);
     if (bot.x - player.x < MIN_FIGHTER_SEPARATION) {
@@ -1447,9 +1669,26 @@ export function stepDuelSimulation(
     }
   }
 
-  // Distance-synced walk accumulation (zero skating)
-  player.walkDistance += Math.abs(player.x - prevPx);
-  bot.walkDistance += Math.abs(bot.x - prevBx);
+  // Distance-synced planar walk & lateral strafe accumulation (zero skating)
+  const stepP = Math.hypot(player.x - prevPx, player.z - prevPz);
+  const stepB = Math.hypot(bot.x - prevBx, bot.z - prevBz);
+  player.walkDistance += stepP;
+  player.strafeDistance += player.z - prevPz;
+  bot.walkDistance += stepB;
+  bot.strafeDistance += bot.z - prevBz;
+
+  // In Movement Reference mode, keep training sparring partners alive seamlessly
+  if (state.mode === 'reference') {
+    if (bot.hp < Math.round(bot.maxHp * 0.35)) {
+      bot.hp = bot.maxHp;
+      bot.ghostHp = bot.maxHp;
+    }
+    if (player.hp < Math.round(player.maxHp * 0.35)) {
+      player.hp = player.maxHp;
+      player.ghostHp = player.maxHp;
+    }
+    return;
+  }
 
   // Check Victory / Defeat
   if (bot.hp <= 0) {

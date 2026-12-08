@@ -20,6 +20,7 @@ export type WeaponId =
 export type WeaponStyle = 'slash' | 'thrust';
 export type AttackDirection = 'high' | 'mid' | 'low';
 export type AttackKind = 'light' | 'heavy';
+export type AttackPattern = 'horizontal' | 'vertical' | 'diagonal' | 'thrust';
 
 export interface WeaponMovesetSpec {
   heavyDamageMult: number;

@@ -1,8 +1,11 @@
 import { getCharacterSpec } from './characters.ts';
 import {
+  ARENA_HALF_DEPTH,
   ARENA_HALF_WIDTH,
+  EVADE_STAMINA_COST,
   MIN_FIGHTER_SEPARATION,
   clampDeltaTime,
+  resolveAttackPattern,
   type CombatPhase,
   type DuelState,
   type FighterState,
@@ -12,16 +15,24 @@ import {
   type PlayerSlotNumber,
   type SerializedDuelSnapshot,
 } from './multiplayerProtocol.ts';
-import { getWeaponSpec, type AttackDirection, type AttackKind } from './weapons.ts';
+import {
+  getWeaponSpec,
+  type AttackDirection,
+  type AttackKind,
+  type AttackPattern,
+} from './weapons.ts';
 
 export interface PredictedFrameRecord {
   seq: number;
   dt: number;
   moveDir: number;
+  strafeDir?: number;
   guardHeld: boolean;
   attackEdge: boolean;
   dashEdge: boolean;
+  evadeEdge?: boolean;
   attackDir: AttackDirection;
+  attackPattern?: AttackPattern;
   heavyEdge: boolean;
   feintEdge: boolean;
 }
@@ -31,13 +42,21 @@ export interface RemoteBufferedSample {
   serverTime: number;
   recvTimeMs: number;
   x: number;
+  z: number;
   vx: number;
+  vz: number;
   phase: CombatPhase;
   phaseTimer: number;
   phaseDuration: number;
   isGuarding: boolean;
   guardTimer: number;
   walkDistance: number;
+  attackPattern: AttackPattern;
+  evadeTimer: number;
+  evadeDir: -1 | 0 | 1;
+  deflectTimer: number;
+  feintVisualTimer: number;
+  stopRecoveryTimer: number;
 }
 
 export interface NetcodeMetrics {
@@ -59,7 +78,9 @@ export function applyAuthoritativeFighterFields(
   incoming: FighterState
 ): void {
   target.x = incoming.x;
+  target.z = incoming.z ?? 0;
   target.vx = incoming.vx;
+  target.vz = incoming.vz ?? 0;
   target.hp = incoming.hp;
   target.maxHp = incoming.maxHp;
   target.ghostHp = incoming.ghostHp;
@@ -78,14 +99,24 @@ export function applyAuthoritativeFighterFields(
   target.parryCooldown = incoming.parryCooldown ?? 0;
   target.attackDirection = incoming.attackDirection ?? 'mid';
   target.attackKind = incoming.attackKind ?? 'light';
+  target.attackPattern = incoming.attackPattern ?? target.attackPattern ?? 'horizontal';
   target.feintCooldown = incoming.feintCooldown ?? 0;
+  target.feintVisualTimer = incoming.feintVisualTimer ?? 0;
+  target.deflectTimer = incoming.deflectTimer ?? 0;
+  target.evadeTimer = incoming.evadeTimer ?? 0;
+  target.evadeDir = incoming.evadeDir ?? 0;
+  target.evadeCooldown = incoming.evadeCooldown ?? 0;
+  target.stopRecoveryTimer = incoming.stopRecoveryTimer ?? 0;
+  target.prevSpeedNorm = incoming.prevSpeedNorm ?? 0;
   target.comboStep = incoming.comboStep;
   target.hitFlashTimer = Math.max(target.hitFlashTimer, incoming.hitFlashTimer);
   target.invulnTimer = incoming.invulnTimer;
   target.walkDistance = incoming.walkDistance;
+  target.strafeDistance = incoming.strafeDistance ?? 0;
   target.attackBufferTimer = incoming.attackBufferTimer;
   target.heavyBuffered = incoming.heavyBuffered ?? false;
   target.bufferedDirection = incoming.bufferedDirection ?? 'mid';
+  target.bufferedPattern = incoming.bufferedPattern;
   target.dashCooldown = incoming.dashCooldown;
 }
 
@@ -101,7 +132,11 @@ export function stepPredictedFighterMotion(
   isMajapahit: boolean,
   attackDir: AttackDirection = 'mid',
   heavyEdge = false,
-  feintEdge = false
+  feintEdge = false,
+  opponentZ = 0,
+  strafeDir = 0,
+  attackPattern?: AttackPattern,
+  evadeEdge = false
 ): void {
   const safeDt = clampDeltaTime(dt);
   if (safeDt <= 0) return;
@@ -109,11 +144,18 @@ export function stepPredictedFighterMotion(
   const charSpec = getCharacterSpec(fighter.character);
   const weaponSpec = getWeaponSpec(fighter.weapon);
   const staminaEraMult = isMajapahit ? 0.88 : 1.0;
+  const strafeInput = Number.isFinite(strafeDir) ? Math.max(-1, Math.min(1, strafeDir)) : 0;
 
   fighter.invulnTimer = Math.max(0, fighter.invulnTimer - safeDt);
   fighter.dashCooldown = Math.max(0, fighter.dashCooldown - safeDt);
   fighter.parryCooldown = Math.max(0, fighter.parryCooldown - safeDt);
   fighter.feintCooldown = Math.max(0, fighter.feintCooldown - safeDt);
+  fighter.feintVisualTimer = Math.max(0, (fighter.feintVisualTimer ?? 0) - safeDt);
+  fighter.deflectTimer = Math.max(0, (fighter.deflectTimer ?? 0) - safeDt);
+  fighter.evadeCooldown = Math.max(0, (fighter.evadeCooldown ?? 0) - safeDt);
+  fighter.evadeTimer = Math.max(0, (fighter.evadeTimer ?? 0) - safeDt);
+  if (fighter.evadeTimer <= 0) fighter.evadeDir = 0;
+  fighter.stopRecoveryTimer = Math.max(0, (fighter.stopRecoveryTimer ?? 0) - safeDt);
 
   if (fighter.phase === 'IDLE' && !fighter.isGuarding) {
     fighter.stamina = Math.min(
@@ -135,7 +177,9 @@ export function stepPredictedFighterMotion(
     fighter.phaseTimer = 0;
     fighter.phaseDuration = 0;
     fighter.feintCooldown = 0.28;
+    fighter.feintVisualTimer = 0.28;
     fighter.vx *= 0.35;
+    fighter.vz = (fighter.vz ?? 0) * 0.35;
     return;
   }
 
@@ -161,6 +205,28 @@ export function stepPredictedFighterMotion(
   }
 
   if (
+    evadeEdge &&
+    fighter.evadeCooldown <= 0 &&
+    fighter.stamina >= EVADE_STAMINA_COST &&
+    fighter.phase !== 'STUNNED' &&
+    fighter.phase !== 'KO'
+  ) {
+    const slipDir: -1 | 1 =
+      Math.abs(strafeInput) > 0.1
+        ? (Math.sign(strafeInput) as -1 | 1)
+        : fighter.comboStep % 2 === 0
+        ? -1
+        : 1;
+    fighter.stamina -= EVADE_STAMINA_COST;
+    fighter.evadeCooldown = 0.48;
+    fighter.evadeTimer = 0.24;
+    fighter.evadeDir = slipDir;
+    fighter.invulnTimer = Math.max(fighter.invulnTimer, 0.22);
+    fighter.isGuarding = false;
+    fighter.vz = (fighter.vz ?? 0) + slipDir * facingSign * 4.8;
+  }
+
+  if (
     dashEdge &&
     fighter.dashCooldown <= 0 &&
     fighter.stamina >= 22 &&
@@ -172,6 +238,9 @@ export function stepPredictedFighterMotion(
     fighter.dashCooldown = 0.45 * charSpec.dashCooldownMult;
     fighter.invulnTimer = 0.16;
     fighter.vx = dashDir * 12.5 * Math.min(1.15, charSpec.moveSpeedMult);
+    if (Math.abs(strafeInput) > 0.1) {
+      fighter.vz = strafeInput * facingSign * 6.5;
+    }
     fighter.phase = 'IDLE';
     fighter.phaseTimer = 0;
     fighter.phaseDuration = 0;
@@ -200,6 +269,7 @@ export function stepPredictedFighterMotion(
     fighter.isGuarding = false;
     fighter.attackDirection = attackDir;
     fighter.attackKind = kind;
+    fighter.attackPattern = resolveAttackPattern(attackPattern, attackDir, fighter.weapon, fighter.comboStep);
     if (Math.abs(opponentX - fighter.x) > 1.75) {
       fighter.vx += facingSign * (heavyEdge ? 4.1 : 3.2);
     }
@@ -208,13 +278,35 @@ export function stepPredictedFighterMotion(
   const maxMoveSpeed =
     (fighter.isGuarding ? 2.6 : fighter.phase === 'IDLE' ? 5.6 : 2.1) *
     charSpec.moveSpeedMult;
-  if (Math.abs(moveDir) > 0.05 && fighter.phase !== 'STUNNED' && fighter.phase !== 'KO') {
+  const maxStrafeSpeed = (fighter.isGuarding ? 2.2 : 4.2) * charSpec.moveSpeedMult;
+  const hasFwdCmd = Math.abs(moveDir) > 0.05 && fighter.phase !== 'STUNNED' && fighter.phase !== 'KO';
+  const hasStrafeCmd = Math.abs(strafeInput) > 0.05 && fighter.phase !== 'STUNNED' && fighter.phase !== 'KO';
+
+  if (hasFwdCmd) {
     const clampedDir = Math.max(-1, Math.min(1, moveDir));
     const targetVx = clampedDir * maxMoveSpeed;
     fighter.vx += (targetVx - fighter.vx) * (1 - Math.exp(-16 * safeDt));
   } else {
     fighter.vx *= Math.exp(-13 * safeDt);
   }
+
+  if (hasStrafeCmd) {
+    const targetVz = strafeInput * facingSign * maxStrafeSpeed;
+    fighter.vz = (fighter.vz ?? 0) + (targetVz - (fighter.vz ?? 0)) * (1 - Math.exp(-16 * safeDt));
+  } else {
+    fighter.vz = (fighter.vz ?? 0) * Math.exp(-13 * safeDt);
+  }
+
+  const speedNorm = Math.min(1, Math.hypot(fighter.vx, fighter.vz ?? 0) / 5.2);
+  if (
+    !hasFwdCmd &&
+    !hasStrafeCmd &&
+    (fighter.prevSpeedNorm ?? 0) >= 0.42 &&
+    speedNorm < (fighter.prevSpeedNorm ?? 0) - 0.08
+  ) {
+    fighter.stopRecoveryTimer = Math.max(fighter.stopRecoveryTimer ?? 0, 0.26);
+  }
+  fighter.prevSpeedNorm = speedNorm;
 
   const recoveryDur =
     fighter.attackKind === 'heavy'
@@ -241,14 +333,20 @@ export function stepPredictedFighterMotion(
   }
 
   const prevX = fighter.x;
+  const prevZ = fighter.z ?? 0;
   fighter.x = Math.max(-ARENA_HALF_WIDTH, Math.min(ARENA_HALF_WIDTH, fighter.x + fighter.vx * safeDt));
-  if (facingSign === 1) {
-    fighter.x = Math.min(fighter.x, opponentX - MIN_FIGHTER_SEPARATION);
-  } else {
-    fighter.x = Math.max(fighter.x, opponentX + MIN_FIGHTER_SEPARATION);
+  fighter.z = Math.max(-ARENA_HALF_DEPTH, Math.min(ARENA_HALF_DEPTH, prevZ + (fighter.vz ?? 0) * safeDt));
+  const sepZ = Math.abs(opponentZ - fighter.z);
+  if (sepZ < 0.88) {
+    if (facingSign === 1) {
+      fighter.x = Math.min(fighter.x, opponentX - MIN_FIGHTER_SEPARATION);
+    } else {
+      fighter.x = Math.max(fighter.x, opponentX + MIN_FIGHTER_SEPARATION);
+    }
   }
   fighter.x = Math.max(-ARENA_HALF_WIDTH, Math.min(ARENA_HALF_WIDTH, fighter.x));
-  fighter.walkDistance += Math.abs(fighter.x - prevX);
+  fighter.walkDistance += Math.hypot(fighter.x - prevX, fighter.z - prevZ);
+  fighter.strafeDistance = (fighter.strafeDistance ?? 0) + (fighter.z - prevZ);
 }
 
 export class ClientNetcodeController {
@@ -263,6 +361,7 @@ export class ClientNetcodeController {
   private lastServerTimeMs = 0;
   private droppedStaleSnapshots = 0;
   private localVisualCorrectionX = 0;
+  private localVisualCorrectionZ = 0;
   private lastReconciliationError = 0;
   private pingMs = 20;
 
@@ -278,6 +377,7 @@ export class ClientNetcodeController {
     this.lastServerTimeMs = 0;
     this.droppedStaleSnapshots = 0;
     this.localVisualCorrectionX = 0;
+    this.localVisualCorrectionZ = 0;
     this.lastReconciliationError = 0;
   }
 
@@ -316,7 +416,10 @@ export class ClientNetcodeController {
     dashEdge: boolean,
     attackDir: AttackDirection = 'mid',
     heavyEdge = false,
-    feintEdge = false
+    feintEdge = false,
+    strafeDir = 0,
+    attackPattern?: AttackPattern,
+    evadeEdge = false
   ): void {
     if (seq > this.latestSeqSent) {
       this.latestSeqSent = seq;
@@ -326,10 +429,13 @@ export class ClientNetcodeController {
       seq: effectiveSeq,
       dt: clampDeltaTime(dt),
       moveDir,
+      strafeDir,
       guardHeld,
       attackEdge,
       dashEdge,
+      evadeEdge,
       attackDir,
+      attackPattern,
       heavyEdge,
       feintEdge,
     });
@@ -358,6 +464,7 @@ export class ClientNetcodeController {
       this.pendingFrames = this.pendingFrames.filter((f) => f.seq > this.lastAckSeq);
       this.remoteSamples = [];
       this.localVisualCorrectionX = 0;
+      this.localVisualCorrectionZ = 0;
       this.lastArrivalMs = nowMs;
       this.lastServerTimeMs = snap.serverTime ?? nowMs;
     } else {
@@ -375,6 +482,7 @@ export class ClientNetcodeController {
     const localKey: 'player' | 'bot' = localSlot === 2 ? 'bot' : 'player';
     const remoteKey: 'player' | 'bot' = localSlot === 2 ? 'player' : 'bot';
     const preSnapshotLocalX = state[localKey].x;
+    const preSnapshotLocalZ = state[localKey].z ?? 0;
 
     // 1. Always apply authoritative state unconditionally (HP, stats, winner, KO, stun, parry)
     state.mode = 'multiplayer';
@@ -390,11 +498,13 @@ export class ClientNetcodeController {
     const authLocal = localSlot === 2 ? snap.bot : snap.player;
     const authRemote = localSlot === 2 ? snap.player : snap.bot;
 
-    // Preserve previous interpolated remote X while buffering snapshot for smooth interpolation
+    // Preserve previous interpolated remote X/Z while buffering snapshot for smooth interpolation
     const prevRemoteX = state[remoteKey].x;
+    const prevRemoteZ = state[remoteKey].z ?? 0;
     applyAuthoritativeFighterFields(state[remoteKey], authRemote);
     if (!isStart && this.remoteSamples.length > 0) {
       state[remoteKey].x = prevRemoteX;
+      state[remoteKey].z = prevRemoteZ;
     }
 
     this.pushRemoteSample({
@@ -402,13 +512,21 @@ export class ClientNetcodeController {
       serverTime: snap.serverTime ?? nowMs,
       recvTimeMs: nowMs,
       x: authRemote.x,
+      z: authRemote.z ?? 0,
       vx: authRemote.vx,
+      vz: authRemote.vz ?? 0,
       phase: authRemote.phase,
       phaseTimer: authRemote.phaseTimer,
       phaseDuration: authRemote.phaseDuration,
       isGuarding: authRemote.isGuarding,
       guardTimer: authRemote.guardTimer,
       walkDistance: authRemote.walkDistance,
+      attackPattern: authRemote.attackPattern ?? 'horizontal',
+      evadeTimer: authRemote.evadeTimer ?? 0,
+      evadeDir: authRemote.evadeDir ?? 0,
+      deflectTimer: authRemote.deflectTimer ?? 0,
+      feintVisualTimer: authRemote.feintVisualTimer ?? 0,
+      stopRecoveryTimer: authRemote.stopRecoveryTimer ?? 0,
     });
 
     // 2. Reconcile local fighter with server state + replay unacknowledged inputs
@@ -440,16 +558,27 @@ export class ClientNetcodeController {
           isMaj,
           frame.attackDir,
           frame.heavyEdge,
-          frame.feintEdge
+          frame.feintEdge,
+          authRemote.z ?? 0,
+          frame.strafeDir ?? 0,
+          frame.attackPattern,
+          frame.evadeEdge ?? false
         );
       }
       const errX = preSnapshotLocalX - state[localKey].x;
-      this.lastReconciliationError = errX;
+      const errZ = preSnapshotLocalZ - (state[localKey].z ?? 0);
+      this.lastReconciliationError = Math.hypot(errX, errZ);
       if (Math.abs(errX) > 0.015 && Math.abs(errX) < 0.9) {
         this.localVisualCorrectionX = errX;
         state[localKey].x += this.localVisualCorrectionX;
       } else {
         this.localVisualCorrectionX = 0;
+      }
+      if (Math.abs(errZ) > 0.015 && Math.abs(errZ) < 0.9) {
+        this.localVisualCorrectionZ = errZ;
+        state[localKey].z = (state[localKey].z ?? 0) + this.localVisualCorrectionZ;
+      } else {
+        this.localVisualCorrectionZ = 0;
       }
     }
 
@@ -468,7 +597,10 @@ export class ClientNetcodeController {
     nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now(),
     attackDir: AttackDirection = 'mid',
     heavyEdge = false,
-    feintEdge = false
+    feintEdge = false,
+    strafeDir = 0,
+    attackPattern?: AttackPattern,
+    evadeEdge = false
   ): void {
     const dt = clampDeltaTime(rawDt);
     if (dt <= 0) return;
@@ -501,6 +633,14 @@ export class ClientNetcodeController {
         this.localVisualCorrectionX = 0;
       }
     }
+    if (this.localVisualCorrectionZ !== 0) {
+      const undoZ = this.localVisualCorrectionZ;
+      localFighter.z = (localFighter.z ?? 0) - undoZ;
+      this.localVisualCorrectionZ = undoZ * Math.exp(-18 * dt);
+      if (Math.abs(this.localVisualCorrectionZ) < 0.004) {
+        this.localVisualCorrectionZ = 0;
+      }
+    }
 
     this.recordLocalFrame(
       currentSeq,
@@ -511,7 +651,10 @@ export class ClientNetcodeController {
       dashEdge,
       attackDir,
       heavyEdge,
-      feintEdge
+      feintEdge,
+      strafeDir,
+      attackPattern,
+      evadeEdge
     );
     stepPredictedFighterMotion(
       localFighter,
@@ -525,7 +668,11 @@ export class ClientNetcodeController {
       isMajapahitLocation(state.location),
       attackDir,
       heavyEdge,
-      feintEdge
+      feintEdge,
+      remoteFighter.z ?? 0,
+      strafeDir,
+      attackPattern,
+      evadeEdge
     );
 
     if (this.localVisualCorrectionX !== 0) {
@@ -534,9 +681,18 @@ export class ClientNetcodeController {
         Math.min(ARENA_HALF_WIDTH, localFighter.x + this.localVisualCorrectionX)
       );
     }
+    if (this.localVisualCorrectionZ !== 0) {
+      localFighter.z = Math.max(
+        -ARENA_HALF_DEPTH,
+        Math.min(ARENA_HALF_DEPTH, (localFighter.z ?? 0) + this.localVisualCorrectionZ)
+      );
+    }
 
-    // Enforce separation guarantee between player & bot
-    if (state.bot.x - state.player.x < MIN_FIGHTER_SEPARATION) {
+    // Enforce 2D separation guarantee between player & bot
+    if (
+      state.bot.x - state.player.x < MIN_FIGHTER_SEPARATION &&
+      Math.abs((state.bot.z ?? 0) - (state.player.z ?? 0)) < 0.88
+    ) {
       const mid = (state.player.x + state.bot.x) * 0.5;
       state.player.x = Math.max(-ARENA_HALF_WIDTH, mid - MIN_FIGHTER_SEPARATION * 0.5);
       state.bot.x = Math.min(ARENA_HALF_WIDTH, mid + MIN_FIGHTER_SEPARATION * 0.5);
@@ -560,6 +716,7 @@ export class ClientNetcodeController {
     const interpDelayMs = this.computeInterpDelayMs();
     const renderTimeMs = nowMs - interpDelayMs;
     const prevX = remote.x;
+    const prevZ = remote.z ?? 0;
 
     // Drop samples older than two before renderTimeMs
     while (this.remoteSamples.length >= 3 && this.remoteSamples[1].recvTimeMs <= renderTimeMs) {
@@ -571,7 +728,15 @@ export class ClientNetcodeController {
 
     if (this.remoteSamples.length === 1 || renderTimeMs <= first.recvTimeMs) {
       remote.x = first.x;
+      remote.z = first.z;
       remote.vx = first.vx;
+      remote.vz = first.vz;
+      remote.attackPattern = first.attackPattern;
+      remote.evadeTimer = first.evadeTimer;
+      remote.evadeDir = first.evadeDir;
+      remote.deflectTimer = first.deflectTimer;
+      remote.feintVisualTimer = first.feintVisualTimer;
+      remote.stopRecoveryTimer = first.stopRecoveryTimer;
     } else if (renderTimeMs >= last.recvTimeMs) {
       // Packet loss / delayed packet: bounded velocity extrapolation
       const extrapSec = Math.min(MAX_EXTRAPOLATION_SEC, Math.max(0, (renderTimeMs - last.recvTimeMs) / 1000));
@@ -579,8 +744,20 @@ export class ClientNetcodeController {
         -ARENA_HALF_WIDTH,
         Math.min(ARENA_HALF_WIDTH, last.x + last.vx * extrapSec)
       );
+      const targetZ = Math.max(
+        -ARENA_HALF_DEPTH,
+        Math.min(ARENA_HALF_DEPTH, last.z + last.vz * extrapSec)
+      );
       remote.x += (targetX - remote.x) * (1 - Math.exp(-24 * dt));
+      remote.z = (remote.z ?? 0) + (targetZ - (remote.z ?? 0)) * (1 - Math.exp(-24 * dt));
       remote.vx = last.vx;
+      remote.vz = last.vz;
+      remote.attackPattern = last.attackPattern;
+      remote.evadeTimer = Math.max(0, last.evadeTimer - extrapSec);
+      remote.evadeDir = remote.evadeTimer > 0 ? last.evadeDir : 0;
+      remote.deflectTimer = Math.max(0, last.deflectTimer - extrapSec);
+      remote.feintVisualTimer = Math.max(0, last.feintVisualTimer - extrapSec);
+      remote.stopRecoveryTimer = Math.max(0, last.stopRecoveryTimer - extrapSec);
       if (remote.phaseDuration > 0) {
         remote.phaseTimer = Math.min(remote.phaseDuration, remote.phaseTimer + dt);
       }
@@ -601,7 +778,17 @@ export class ClientNetcodeController {
       const span = Math.max(1, sampleB.recvTimeMs - sampleA.recvTimeMs);
       const alpha = Math.max(0, Math.min(1, (renderTimeMs - sampleA.recvTimeMs) / span));
       remote.x = sampleA.x + (sampleB.x - sampleA.x) * alpha;
+      remote.z = sampleA.z + (sampleB.z - sampleA.z) * alpha;
       remote.vx = sampleA.vx + (sampleB.vx - sampleA.vx) * alpha;
+      remote.vz = sampleA.vz + (sampleB.vz - sampleA.vz) * alpha;
+      remote.attackPattern = sampleB.attackPattern;
+      remote.evadeTimer = sampleA.evadeTimer + (sampleB.evadeTimer - sampleA.evadeTimer) * alpha;
+      remote.evadeDir = remote.evadeTimer > 0.02 ? sampleB.evadeDir || sampleA.evadeDir : 0;
+      remote.deflectTimer = sampleA.deflectTimer + (sampleB.deflectTimer - sampleA.deflectTimer) * alpha;
+      remote.feintVisualTimer =
+        sampleA.feintVisualTimer + (sampleB.feintVisualTimer - sampleA.feintVisualTimer) * alpha;
+      remote.stopRecoveryTimer =
+        sampleA.stopRecoveryTimer + (sampleB.stopRecoveryTimer - sampleA.stopRecoveryTimer) * alpha;
       if (sampleB.phase === sampleA.phase && remote.phaseDuration > 0) {
         remote.phaseTimer = Math.min(
           remote.phaseDuration,
@@ -610,6 +797,8 @@ export class ClientNetcodeController {
       }
     }
 
-    remote.walkDistance += Math.abs(remote.x - prevX);
+    const dz = (remote.z ?? 0) - prevZ;
+    remote.walkDistance += Math.hypot(remote.x - prevX, dz);
+    remote.strafeDistance = (remote.strafeDistance ?? 0) + dz;
   }
 }

@@ -6,6 +6,7 @@ import {
   PLAYER_ACTIVE_DURATION,
   PLAYER_WINDUP_DURATION,
   clampDeltaTime,
+  classifyFighterMovementState,
   createInitialDuelState,
   setDuelDifficulty,
   setPlayerCharacter,
@@ -15,7 +16,11 @@ import {
   type StepInputs,
 } from './combatEngine';
 import { GLADIATOR_CHARACTERS } from './characters';
-import { GLADIATOR_WEAPONS } from './weapons';
+import { GLADIATOR_WEAPONS, type AttackPattern } from './weapons';
+import {
+  REFERENCE_MOVES,
+  generateReferenceDemoInputs,
+} from './movementReference';
 
 const idleInputs: StepInputs = {
   moveDir: 0,
@@ -598,6 +603,148 @@ test('simultaneous ACTIVE strikes inside range trigger SWORD_CLASH with mutual r
   assert.ok(clashState.player.vx < 0 && clashState.bot.vx > 0, 'Both duelists should recoil apart');
   assert.ok(clashState.hitstopTimer > 0, 'Sword clash should trigger brief impact hitstop');
 });
+
+test('2D locomotion supports lateral strafe, diagonal movement, and sudden-stop balance recovery', () => {
+  const state = createInitialDuelState('playing', 'katana', 'katana', 'samurai_ronin', 'sengoku_bamboo');
+  state.player.x = -1.5;
+  state.player.z = 0;
+
+  // 1. Lateral strafe right (+Z for facing +1)
+  for (let i = 0; i < 10; i++) {
+    stepDuelSimulation(state, 0.03, { ...idleInputs, strafeDir: 1 });
+  }
+  assert.ok(state.player.z > 0.35, `Expected positive z strafe displacement, got ${state.player.z}`);
+  assert.equal(classifyFighterMovementState(state.player, 1), 'STRAFE_RIGHT');
+
+  // 2. Diagonal forward + left movement
+  for (let i = 0; i < 8; i++) {
+    stepDuelSimulation(state, 0.03, { ...idleInputs, moveDir: 1, strafeDir: -1 });
+  }
+  assert.equal(classifyFighterMovementState(state.player, 1), 'DIAGONAL_MOVE');
+
+  // 3. Sudden stop triggers stopRecoveryTimer & STOP_RECOVER classification
+  let sawStopRecover = false;
+  for (let i = 0; i < 12; i++) {
+    stepDuelSimulation(state, 0.025, idleInputs);
+    if (classifyFighterMovementState(state.player, 1) === 'STOP_RECOVER') {
+      sawStopRecover = true;
+      break;
+    }
+  }
+  assert.ok(sawStopRecover, 'Sudden stop from high speed should enter STOP_RECOVER state');
+});
+
+test('torso evade slips laterally out of linear thrust corridor and emits EVADE', () => {
+  const state = createInitialDuelState('playing', 'katana', 'yari', 'samurai_ronin', 'sengoku_bamboo');
+  state.player.x = -0.9;
+  state.player.z = 0;
+  state.bot.x = 1.0;
+  state.bot.z = 0;
+
+  // Player evades laterally left while bot executes linear thrust
+  stepDuelSimulation(state, 0.016, {
+    ...idleInputs,
+    evadeJustPressed: true,
+    strafeDir: -1,
+    p2Inputs: {
+      ...idleInputs,
+      attackJustPressed: true,
+      attackPattern: 'thrust',
+    },
+  });
+  assert.equal(classifyFighterMovementState(state.player, 1), 'EVADE_SLIP');
+  assert.ok(state.events.some((e) => e.type === 'EVADE'));
+  assert.equal(state.player.hp, state.player.maxHp);
+
+  for (let i = 0; i < 6; i++) {
+    stepDuelSimulation(state, 0.03, idleInputs);
+  }
+  assert.ok(Math.abs(state.player.z) > 0.25, 'Evade slip should displace fighter laterally on z');
+});
+
+test('all 4 distinct attack patterns, feint cancel visual timer, and active deflect timer work deterministically', () => {
+  const patterns: AttackPattern[] = ['horizontal', 'vertical', 'diagonal', 'thrust'];
+  for (const pat of patterns) {
+    const state = createInitialDuelState('playing', 'katana', 'katana', 'samurai_ronin', 'sengoku_bamboo');
+    state.player.x = -0.9;
+    state.bot.x = 0.9;
+    stepDuelSimulation(state, 0.016, {
+      ...idleInputs,
+      attackJustPressed: true,
+      attackPattern: pat,
+    });
+    assert.equal(state.player.attackPattern, pat);
+    assert.equal(
+      classifyFighterMovementState(state.player, 1),
+      pat === 'horizontal'
+        ? 'ATK_HORIZONTAL'
+        : pat === 'vertical'
+        ? 'ATK_VERTICAL'
+        : pat === 'diagonal'
+        ? 'ATK_DIAGONAL'
+        : 'ATK_THRUST'
+    );
+  }
+
+  // Feint cancel triggers FEINT_CANCEL timer
+  const feintState = createInitialDuelState('playing', 'katana', 'katana', 'samurai_ronin', 'sengoku_bamboo');
+  stepDuelSimulation(feintState, 0.016, { ...idleInputs, heavyAttackJustPressed: true, attackPattern: 'vertical' });
+  stepDuelSimulation(feintState, 0.03, idleInputs);
+  stepDuelSimulation(feintState, 0.016, { ...idleInputs, feintJustPressed: true });
+  assert.equal(classifyFighterMovementState(feintState.player, 1), 'FEINT_CANCEL');
+  assert.ok(feintState.player.feintVisualTimer > 0.15);
+
+  // Guard deflect triggers DEFLECT_PARRY timer
+  const parryState = createInitialDuelState('playing', 'katana', 'katana', 'samurai_ronin', 'sengoku_bamboo');
+  parryState.player.x = -0.8;
+  parryState.bot.x = 0.8;
+  parryState.bot.phase = 'ACTIVE';
+  parryState.bot.phaseTimer = 0.05;
+  parryState.bot.phaseDuration = 0.1;
+  parryState.bot.attackDirection = 'mid';
+  parryState.player.isGuarding = true;
+  parryState.player.guardTimer = 0.04; // inside PERFECT_PARRY_WINDOW
+  parryState.player.guardDirection = 'mid';
+  stepDuelSimulation(parryState, 0.016, { ...idleInputs, guardHeld: true });
+  assert.ok(parryState.player.deflectTimer > 0.2);
+  assert.equal(classifyFighterMovementState(parryState.player, 1), 'DEFLECT_PARRY');
+});
+
+test('Movement Reference mode keeps fighters alive and exercises every reference movement state', () => {
+  assert.equal(REFERENCE_MOVES.length, 19);
+  for (const move of REFERENCE_MOVES) {
+    const state = createInitialDuelState(
+      'playing',
+      'katana',
+      'katana',
+      'samurai_ronin',
+      'sengoku_bamboo',
+      'normal',
+      0,
+      false,
+      'reference'
+    );
+    state.player.x = -1.1;
+    state.bot.x = 1.05;
+    let sawExpected = move.expectedState === 'IDLE_STANCE';
+    let prevT = 0;
+    const steps = Math.ceil(move.durationSec / 0.025);
+    for (let i = 1; i <= steps; i++) {
+      const nextT = i * 0.025;
+      const sched = generateReferenceDemoInputs(move.id, nextT, prevT, state);
+      prevT = nextT;
+      stepDuelSimulation(state, 0.025, { ...sched.p1Inputs, p2Inputs: sched.p2Inputs });
+      const cls = classifyFighterMovementState(state.player, 1);
+      if (cls === move.expectedState) {
+        sawExpected = true;
+      }
+    }
+    assert.ok(sawExpected, `Reference move "${move.id}" never entered expected state "${move.expectedState}"`);
+    assert.equal(state.winner, null, 'Reference mode must never end in KO winner');
+    assert.ok(state.bot.hp > 0 && state.player.hp > 0);
+  }
+});
+
 
 
 

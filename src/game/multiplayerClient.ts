@@ -11,7 +11,7 @@ import {
   type SerializedDuelSnapshot,
   type ServerWsMessage,
 } from './multiplayerProtocol.ts';
-import { type AttackDirection, type WeaponId } from './weapons.ts';
+import { type AttackDirection, type AttackPattern, type WeaponId } from './weapons.ts';
 
 export type WsConnectionStatus = 'disconnected' | 'connecting' | 'connected';
 export type TransportMode = 'ws' | 'p2p';
@@ -131,6 +131,7 @@ export class MultiplayerClient {
 
   private inputSeq = 0;
   private lastSentMoveDir = 0;
+  private lastSentStrafeDir = 0;
   private lastSentGuard = false;
   private lastSentAttackDir: AttackDirection = 'mid';
   private lastSentAt = 0;
@@ -159,6 +160,7 @@ export class MultiplayerClient {
   resetInputSequence(): void {
     this.inputSeq = 0;
     this.lastSentMoveDir = 0;
+    this.lastSentStrafeDir = 0;
     this.lastSentGuard = false;
     this.lastSentAttackDir = 'mid';
     this.lastSentAt = 0;
@@ -329,24 +331,31 @@ export class MultiplayerClient {
     dashEdge: boolean,
     attackDir: AttackDirection = 'mid',
     heavyEdge = false,
-    feintEdge = false
+    feintEdge = false,
+    strafeDir = 0,
+    attackPattern?: AttackPattern,
+    evadeEdge = false
   ): { sent: boolean; seq: number } {
     const now = performance.now();
     const normalizedMove = Math.abs(moveDir) < 0.05 ? 0 : Math.max(-1, Math.min(1, moveDir));
+    const normalizedStrafe = Math.abs(strafeDir) < 0.05 ? 0 : Math.max(-1, Math.min(1, strafeDir));
     const changed =
       attackEdge ||
       heavyEdge ||
       feintEdge ||
       dashEdge ||
+      evadeEdge ||
       guardHeld !== this.lastSentGuard ||
       attackDir !== this.lastSentAttackDir ||
-      Math.abs(normalizedMove - this.lastSentMoveDir) > 0.08;
+      Math.abs(normalizedMove - this.lastSentMoveDir) > 0.08 ||
+      Math.abs(normalizedStrafe - this.lastSentStrafeDir) > 0.08;
 
     if (!changed && now - this.lastSentAt < 33) {
       return { sent: false, seq: Math.max(1, this.inputSeq) };
     }
 
     this.lastSentMoveDir = normalizedMove;
+    this.lastSentStrafeDir = normalizedStrafe;
     this.lastSentGuard = guardHeld;
     this.lastSentAttackDir = attackDir;
     this.lastSentAt = now;
@@ -356,10 +365,13 @@ export class MultiplayerClient {
       type: 'duel:input',
       seq: this.inputSeq,
       moveDir: normalizedMove,
+      strafeDir: normalizedStrafe,
       guardHeld,
       attackEdge,
       dashEdge,
+      evadeEdge,
       attackDir,
+      ...(attackPattern ? { attackPattern } : {}),
       heavyEdge,
       feintEdge,
     };

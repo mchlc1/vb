@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { type VisionStateSnapshot } from '../game/visionInput';
 
 interface VisionCalibrationPanelProps {
@@ -14,14 +14,39 @@ const SENSITIVITY_PRESETS: Array<{ label: string; value: number; id: string }> =
   { id: 'sensitive', label: 'Sensitif', value: 1.3 },
 ];
 
+function formatDir(dir: 'high' | 'mid' | 'low'): string {
+  if (dir === 'high') return 'ATAS';
+  if (dir === 'low') return 'BAWAH';
+  return 'TENGAH';
+}
+
+function formatPattern(pattern: 'horizontal' | 'vertical' | 'diagonal' | 'thrust'): string {
+  if (pattern === 'thrust') return 'TUSUK';
+  if (pattern === 'vertical') return 'VERTIKAL';
+  if (pattern === 'diagonal') return 'DIAGONAL';
+  return 'TEBAS';
+}
+
 export const VisionCalibrationPanel: React.FC<VisionCalibrationPanelProps> = ({
   visionStatus,
   onRecalibrate,
   onChangeSensitivity,
   onClose,
 }) => {
-  const { calibration, trackingConfidence, handConfidence, poseConfidence, gestureState, shoulderCenterX } =
-    visionStatus;
+  const [showTips, setShowTips] = useState(false);
+  const {
+    calibration,
+    trackingConfidence,
+    handConfidence,
+    poseConfidence,
+    visionFps,
+    detectedDirection,
+    detectedPattern,
+    guardDirection,
+    strafeDir,
+    gestureState,
+    shoulderCenterX,
+  } = visionStatus;
 
   const totalPct = Math.round(trackingConfidence * 100);
   const handPct = Math.round(handConfidence * 100);
@@ -44,12 +69,12 @@ export const VisionCalibrationPanel: React.FC<VisionCalibrationPanelProps> = ({
   return (
     <div
       data-testid="vision-calibration-panel"
-      className="w-72 rounded-md border border-cyan-500/45 bg-[#0a101f]/95 p-3 text-slate-100 shadow-lg pointer-events-auto"
+      className="w-80 rounded-md border border-cyan-500/45 bg-[#0a101f]/95 p-3 text-slate-100 shadow-lg pointer-events-auto"
     >
       <div className="flex items-center justify-between gap-2 mb-2">
         <div className="flex items-center gap-1.5">
           <span className="font-display text-[11px] font-bold tracking-wider text-cyan-300 uppercase">
-            Kalibrasi CV V2
+            Kalibrasi CV V3
           </span>
           <span
             data-testid="cv-gesture-state"
@@ -57,21 +82,37 @@ export const VisionCalibrationPanel: React.FC<VisionCalibrationPanelProps> = ({
           >
             {gestureState}
           </span>
+          {visionFps > 0 && (
+            <span className="text-[9px] font-mono-num text-emerald-300">{visionFps} FPS</span>
+          )}
         </div>
-        {onClose && (
+        <div className="flex items-center gap-1">
           <button
             type="button"
             tabIndex={-1}
             onClick={(e) => {
               e.currentTarget.blur();
-              onClose();
+              setShowTips((v) => !v);
             }}
-            className="text-[11px] font-mono-num text-slate-400 hover:text-slate-100 px-1 cursor-pointer"
-            aria-label="Tutup panel kalibrasi"
+            className="text-[9px] font-mono-num px-1.5 py-0.5 rounded border border-slate-700 text-amber-200 hover:border-amber-400 cursor-pointer"
           >
-            ✕
+            {showTips ? 'Tutup' : 'Gestur?'}
           </button>
-        )}
+          {onClose && (
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onClose();
+              }}
+              className="text-[11px] font-mono-num text-slate-400 hover:text-slate-100 px-1 cursor-pointer"
+              aria-label="Tutup panel kalibrasi"
+            >
+              ✕
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Tracking Confidence Breakdown */}
@@ -97,12 +138,34 @@ export const VisionCalibrationPanel: React.FC<VisionCalibrationPanelProps> = ({
         </div>
         <div className="grid grid-cols-2 gap-2 text-[9px] font-mono-num text-slate-400">
           <div className="flex items-center justify-between bg-slate-900/75 px-1.5 py-0.5 rounded-xs">
-            <span>Tangan</span>
+            <span>Tangan (2-Arm)</span>
             <span className="text-cyan-300">{handPct}%</span>
           </div>
           <div className="flex items-center justify-between bg-slate-900/75 px-1.5 py-0.5 rounded-xs">
-            <span>Tubuh</span>
+            <span>Tubuh &amp; Bahu</span>
             <span className="text-amber-300">{posePct}%</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Biomechanical Gesture Vector Readout */}
+      <div className="grid grid-cols-3 gap-1.5 mb-2.5 text-[9px] font-mono-num">
+        <div className="bg-slate-900/85 border border-slate-800 rounded-xs px-1.5 py-1">
+          <div className="text-slate-400">Arah/Pola</div>
+          <div className="text-amber-300 font-bold truncate">
+            {formatPattern(detectedPattern)} · {formatDir(detectedDirection)}
+          </div>
+        </div>
+        <div className="bg-slate-900/85 border border-slate-800 rounded-xs px-1.5 py-1">
+          <div className="text-slate-400">Zona Guard</div>
+          <div className="text-cyan-300 font-bold truncate">
+            {visionStatus.isShieldRaised ? `AKTIF ${formatDir(guardDirection)}` : formatDir(guardDirection)}
+          </div>
+        </div>
+        <div className="bg-slate-900/85 border border-slate-800 rounded-xs px-1.5 py-1">
+          <div className="text-slate-400">Elak/Step</div>
+          <div className="text-emerald-300 font-bold truncate">
+            {Math.abs(strafeDir) > 0.25 ? (strafeDir < 0 ? 'KIRI' : 'KANAN') : 'NETRAL'}
           </div>
         </div>
       </div>
@@ -116,17 +179,14 @@ export const VisionCalibrationPanel: React.FC<VisionCalibrationPanelProps> = ({
           <span className="text-cyan-300">{visionStatus.moveLabel}</span>
         </div>
         <div className="relative h-3 w-full rounded-xs bg-slate-950 border border-slate-800 overflow-hidden">
-          {/* Calibrated Neutral Deadzone Band */}
           <div
             className="absolute inset-y-0 bg-cyan-500/20 border-x border-cyan-400/50"
             style={{ left: `${Math.max(0, targetMarkerPct - 8)}%`, width: '16%' }}
           />
-          {/* Target Center Line */}
           <div
             className="absolute inset-y-0 w-0.5 bg-cyan-300/80"
             style={{ left: `${targetMarkerPct}%` }}
           />
-          {/* Live User Shoulder Center Dot */}
           <div
             className={`absolute top-0.5 w-2 h-2 -ml-1 rounded-full ${
               visionStatus.tiltMoveDir === 0 ? 'bg-emerald-300' : 'bg-amber-300'
@@ -135,6 +195,15 @@ export const VisionCalibrationPanel: React.FC<VisionCalibrationPanelProps> = ({
           />
         </div>
       </div>
+
+      {showTips && (
+        <div className="mb-2.5 p-2 rounded border border-amber-500/35 bg-[#120d08] text-[10px] text-amber-100/90 space-y-1 leading-snug">
+          <div><strong className="text-amber-300">Ayun Lengan:</strong> Samping = Tebas, Turun = Vertikal, Miring = Diagonal</div>
+          <div><strong className="text-amber-300">Dorong ke Kamera:</strong> Tusuk (Thrust) cepat ke depan</div>
+          <div><strong className="text-cyan-300">Buka Telapak / Angkat Lengan:</strong> Guard Atas/Tengah/Bawah</div>
+          <div><strong className="text-emerald-300">Miringkan Bahu / Geser:</strong> Sidestep &amp; Torso Evade Slip</div>
+        </div>
+      )}
 
       {/* Swing Sensitivity Selector & Recalibrate Trigger */}
       <div className="flex items-center justify-between gap-1.5">

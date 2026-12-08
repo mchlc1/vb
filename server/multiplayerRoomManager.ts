@@ -30,6 +30,7 @@ import {
   GLADIATOR_WEAPONS,
   getWeaponsForLocation,
   type AttackDirection,
+  type AttackPattern,
   type WeaponId,
 } from '../src/game/weapons.ts';
 
@@ -47,12 +48,15 @@ export interface RoomManagerOptions {
 
 interface SlotInputState {
   moveDir: number;
+  strafeDir: number;
   guardHeld: boolean;
   pendingAttack: boolean;
   pendingHeavy: boolean;
   pendingFeint: boolean;
   pendingDash: boolean;
+  pendingEvade: boolean;
   attackDir: AttackDirection;
+  attackPattern?: AttackPattern;
   lastSeq: number;
   rejectedSeqCount: number;
 }
@@ -155,12 +159,15 @@ function resolveEraLoadout(
 function createEmptyInput(): SlotInputState {
   return {
     moveDir: 0,
+    strafeDir: 0,
     guardHeld: false,
     pendingAttack: false,
     pendingHeavy: false,
     pendingFeint: false,
     pendingDash: false,
+    pendingEvade: false,
     attackDir: 'mid',
+    attackPattern: undefined,
     lastSeq: 0,
     rejectedSeqCount: 0,
   };
@@ -243,12 +250,15 @@ export class MultiplayerRoomManager {
       slotObj.disconnectedAt = now;
       slotObj.transport = null;
       slotObj.input.moveDir = 0;
+      slotObj.input.strafeDir = 0;
       slotObj.input.guardHeld = false;
       slotObj.input.pendingAttack = false;
       slotObj.input.pendingHeavy = false;
       slotObj.input.pendingFeint = false;
       slotObj.input.pendingDash = false;
+      slotObj.input.pendingEvade = false;
       slotObj.input.attackDir = 'mid';
+      slotObj.input.attackPattern = undefined;
       const secs = Math.max(1, Math.ceil(this.disconnectGraceMs / 1000));
       room.lastGraceSecondsNotice = secs;
       room.disconnectNotice = `${slotObj.name} terputus · menunggu sambung ulang (${secs}d)...`;
@@ -426,30 +436,40 @@ export class MultiplayerRoomManager {
         const prevCountdown = room.duelState.countdownTimer;
         const p1Inputs: PlayerActionInputs = {
           moveDir: p1.input.moveDir,
+          strafeDir: p1.input.strafeDir,
           guardHeld: p1.input.guardHeld,
           attackJustPressed: p1.input.pendingAttack,
           heavyAttackJustPressed: p1.input.pendingHeavy,
           feintJustPressed: p1.input.pendingFeint,
           dashJustPressed: p1.input.pendingDash,
+          evadeJustPressed: p1.input.pendingEvade,
           attackDirection: p1.input.attackDir,
+          attackPattern: p1.input.attackPattern,
         };
         const p2Inputs: PlayerActionInputs = {
           moveDir: p2.input.moveDir,
+          strafeDir: p2.input.strafeDir,
           guardHeld: p2.input.guardHeld,
           attackJustPressed: p2.input.pendingAttack,
           heavyAttackJustPressed: p2.input.pendingHeavy,
           feintJustPressed: p2.input.pendingFeint,
           dashJustPressed: p2.input.pendingDash,
+          evadeJustPressed: p2.input.pendingEvade,
           attackDirection: p2.input.attackDir,
+          attackPattern: p2.input.attackPattern,
         };
         p1.input.pendingAttack = false;
         p1.input.pendingHeavy = false;
         p1.input.pendingFeint = false;
         p1.input.pendingDash = false;
+        p1.input.pendingEvade = false;
+        p1.input.attackPattern = undefined;
         p2.input.pendingAttack = false;
         p2.input.pendingHeavy = false;
         p2.input.pendingFeint = false;
         p2.input.pendingDash = false;
+        p2.input.pendingEvade = false;
+        p2.input.attackPattern = undefined;
 
         stepDuelSimulation(room.duelState, safeDt, {
           ...p1Inputs,
@@ -1007,12 +1027,19 @@ export class MultiplayerRoomManager {
       ? Math.max(-1, Math.min(1, msg.moveDir))
       : 0;
     slot.input.moveDir = Math.abs(clampedMove) < 0.05 ? 0 : clampedMove;
+    const clampedStrafe =
+      typeof msg.strafeDir === 'number' && Number.isFinite(msg.strafeDir)
+        ? Math.max(-1, Math.min(1, msg.strafeDir))
+        : 0;
+    slot.input.strafeDir = Math.abs(clampedStrafe) < 0.05 ? 0 : clampedStrafe;
     slot.input.guardHeld = Boolean(msg.guardHeld);
     if (msg.attackDir) slot.input.attackDir = msg.attackDir;
+    if (msg.attackPattern) slot.input.attackPattern = msg.attackPattern;
     if (msg.attackEdge) slot.input.pendingAttack = true;
     if (msg.heavyEdge) slot.input.pendingHeavy = true;
     if (msg.feintEdge) slot.input.pendingFeint = true;
     if (msg.dashEdge) slot.input.pendingDash = true;
+    if (msg.evadeEdge) slot.input.pendingEvade = true;
     room.lastActivityAt = now;
   }
 

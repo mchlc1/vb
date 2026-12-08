@@ -47,6 +47,7 @@ interface TitleOverlayProps {
   onOpenProgression: () => void;
   onStart: () => void;
   onOpenAudit: () => void;
+  onOpenGuideBook: () => void;
   wsStatus: WsConnectionStatus;
   mpTransportMode: TransportMode;
   mpBusy: boolean;
@@ -85,6 +86,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onOpenProgression,
   onStart,
   onOpenAudit,
+  onOpenGuideBook,
   wsStatus,
   mpTransportMode,
   mpBusy,
@@ -158,9 +160,9 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           </button>
         </div>
 
-        {/* Mode Switcher: Solo vs Online 1v1 PvP */}
+        {/* Mode Switcher: Solo vs Online 1v1 PvP vs Movement Reference */}
         <div
-          className="mb-2.5 max-w-[396px] grid grid-cols-2 gap-1.5"
+          className="mb-2.5 max-w-[396px] grid grid-cols-3 gap-1.5"
           role="group"
           aria-label="Mode permainan"
         >
@@ -169,7 +171,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             data-mode="solo"
             aria-pressed={duelMode === 'solo'}
             onClick={() => onSelectDuelMode('solo')}
-            className={`py-1.5 px-3 rounded-md border font-display text-xs font-bold tracking-wide transition-colors cursor-pointer ${
+            className={`py-1.5 px-2 rounded-md border font-display text-[11px] font-bold tracking-wide transition-colors cursor-pointer truncate ${
               duelMode === 'solo'
                 ? 'bg-amber-500 border-amber-300 text-stone-950'
                 : 'bg-[#170f08]/90 border-amber-900/65 text-amber-200/85 hover:border-amber-500/75'
@@ -182,13 +184,26 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             data-mode="multiplayer"
             aria-pressed={duelMode === 'multiplayer'}
             onClick={() => onSelectDuelMode('multiplayer')}
-            className={`py-1.5 px-3 rounded-md border font-display text-xs font-bold tracking-wide transition-colors cursor-pointer ${
+            className={`py-1.5 px-2 rounded-md border font-display text-[11px] font-bold tracking-wide transition-colors cursor-pointer truncate ${
               duelMode === 'multiplayer'
                 ? 'bg-cyan-500 border-cyan-300 text-slate-950'
                 : 'bg-[#170f08]/90 border-amber-900/65 text-amber-200/85 hover:border-cyan-400/75'
             }`}
           >
-            Online 1v1 PvP
+            Online PvP
+          </button>
+          <button
+            type="button"
+            data-mode="reference"
+            aria-pressed={duelMode === 'reference'}
+            onClick={() => onSelectDuelMode('reference')}
+            className={`py-1.5 px-2 rounded-md border font-display text-[11px] font-bold tracking-wide transition-colors cursor-pointer truncate ${
+              duelMode === 'reference'
+                ? 'bg-emerald-400 border-emerald-200 text-slate-950'
+                : 'bg-[#170f08]/90 border-amber-900/65 text-amber-200/85 hover:border-emerald-400/75'
+            }`}
+          >
+            Latihan Gerakan
           </button>
         </div>
 
@@ -220,8 +235,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           </div>
         )}
 
-        {/* Shared Location / Character / Weapon Pickers (Solo or pre-room PvP loadout) */}
-        {(duelMode === 'solo' || !mpRoom) && (
+        {/* Shared Location / Character / Weapon Pickers (Solo, Reference, or pre-room PvP loadout) */}
+        {(duelMode === 'solo' || duelMode === 'reference' || !mpRoom) && (
           <>
             {/* Step 0: Pindah Tempat */}
             <div className="mb-2.5 max-w-[396px]">
@@ -423,53 +438,119 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                 Mulai Duel · {activeChar.name} ({activeWeapon.name})
               </button>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-1.5">
                 <button
                   type="button"
                   onClick={onToggleVision}
                   aria-pressed={visionEnabled}
-                  className={`py-2 px-3 rounded-md border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                  className={`py-2 px-2 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-amber-400 ${
                     visionEnabled
                       ? 'bg-amber-950/90 border-amber-400 text-amber-200'
                       : 'bg-[#1a1109]/92 border-amber-900/70 text-amber-100 hover:border-amber-500/70'
                   }`}
                 >
-                  {visionEnabled ? 'Input: Webcam CV' : 'Input: Keys & Mouse'}
+                  {visionEnabled ? 'CV Webcam' : 'Keys & Mouse'}
                 </button>
 
                 <button
                   type="button"
                   onClick={onOpenAudit}
-                  className="py-2 px-3 rounded-md border border-amber-900/70 bg-[#1a1109]/92 hover:border-amber-400/70 text-amber-100 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-amber-400"
+                  className="py-2 px-2 rounded-md border border-amber-900/70 bg-[#1a1109]/92 hover:border-amber-400/70 text-amber-100 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-amber-400"
                 >
                   Poster &amp; Info
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="open-guidebook-btn"
+                  onClick={onOpenGuideBook}
+                  className="py-2 px-2 rounded-md border border-amber-500/65 bg-[#24160a]/95 hover:border-amber-300 text-amber-200 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-amber-400"
+                >
+                  Guide Book
                 </button>
               </div>
             </div>
           </>
         )}
 
+        {duelMode === 'reference' && (
+          <div className="flex flex-col gap-2 max-w-[396px]">
+            <div className="px-2.5 py-1.5 rounded bg-[#0c1c18]/90 border border-emerald-500/40 text-[11px] text-emerald-100/90">
+              Simulasi biomekanik 19 gerakan (stance, footwork, guard, deflect, evade, 4 pola serangan &amp; recovery) di kamera FPP atau 3PP.
+            </div>
+            <button
+              type="button"
+              data-start="true"
+              onClick={onStart}
+              className="w-full py-2.5 px-3 rounded-md bg-emerald-400 hover:bg-emerald-300 active:bg-emerald-500 text-slate-950 font-display font-bold text-xs md:text-sm tracking-wide transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-200 whitespace-nowrap truncate"
+            >
+              Mulai Simulasi Gerakan · {activeChar.name} ({activeWeapon.name})
+            </button>
+
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={onToggleVision}
+                aria-pressed={visionEnabled}
+                className={`py-2 px-2 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                  visionEnabled
+                    ? 'bg-amber-950/90 border-amber-400 text-amber-200'
+                    : 'bg-[#1a1109]/92 border-amber-900/70 text-amber-100 hover:border-amber-500/70'
+                }`}
+              >
+                {visionEnabled ? 'CV Webcam' : 'Keys & Mouse'}
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenAudit}
+                className="py-2 px-2 rounded-md border border-amber-900/70 bg-[#1a1109]/92 hover:border-amber-400/70 text-amber-100 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-amber-400"
+              >
+                Poster &amp; Info
+              </button>
+
+              <button
+                type="button"
+                data-testid="open-guidebook-btn"
+                onClick={onOpenGuideBook}
+                className="py-2 px-2 rounded-md border border-amber-500/65 bg-[#24160a]/95 hover:border-amber-300 text-amber-200 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-amber-400"
+              >
+                Guide Book
+              </button>
+            </div>
+          </div>
+        )}
+
         {duelMode === 'multiplayer' && (
-          <div className="grid grid-cols-2 gap-2 max-w-[396px]">
+          <div className="grid grid-cols-3 gap-1.5 max-w-[396px]">
             <button
               type="button"
               onClick={onToggleVision}
               aria-pressed={visionEnabled}
-              className={`py-2 px-3 rounded-md border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-amber-400 ${
+              className={`py-2 px-2 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-amber-400 ${
                 visionEnabled
                   ? 'bg-amber-950/90 border-amber-400 text-amber-200'
                   : 'bg-[#1a1109]/92 border-amber-900/70 text-amber-100 hover:border-amber-500/70'
               }`}
             >
-              {visionEnabled ? 'Input: Webcam CV' : 'Input: Keys & Mouse'}
+              {visionEnabled ? 'CV Webcam' : 'Keys & Mouse'}
             </button>
 
             <button
               type="button"
               onClick={onOpenAudit}
-              className="py-2 px-3 rounded-md border border-amber-900/70 bg-[#1a1109]/92 hover:border-amber-400/70 text-amber-100 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-amber-400"
+              className="py-2 px-2 rounded-md border border-amber-900/70 bg-[#1a1109]/92 hover:border-amber-400/70 text-amber-100 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-amber-400"
             >
               Poster &amp; Info
+            </button>
+
+            <button
+              type="button"
+              data-testid="open-guidebook-btn"
+              onClick={onOpenGuideBook}
+              className="py-2 px-2 rounded-md border border-amber-500/65 bg-[#24160a]/95 hover:border-amber-300 text-amber-200 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-amber-400"
+            >
+              Guide Book
             </button>
           </div>
         )}
@@ -521,18 +602,20 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
       </div>
 
       {/* High-Contrast Control Hint */}
-      <div className="self-start text-xs text-amber-100 bg-[#140d07]/80 px-3 py-1.5 rounded-md tracking-wide">
+      <div className="self-start text-xs text-amber-100 bg-[#140d07]/85 px-3 py-1.5 rounded-md tracking-wide">
         <span>V Kamera FPP/3PP</span>
         <span className="mx-2 text-amber-500/70">·</span>
-        <span>L Pindah Tempat</span>
+        <span>A/D Maju/Mundur</span>
         <span className="mx-2 text-amber-500/70">·</span>
-        <span>A / D Move</span>
+        <span>Z/X Step</span>
         <span className="mx-2 text-amber-500/70">·</span>
-        <span>Shift Dash</span>
+        <span>G Evade</span>
         <span className="mx-2 text-amber-500/70">·</span>
-        <span>Space / Click Strike</span>
+        <span>T Thrust</span>
         <span className="mx-2 text-amber-500/70">·</span>
-        <span>E / Right-Click Parry</span>
+        <span>Space/Click Strike</span>
+        <span className="mx-2 text-amber-500/70">·</span>
+        <span>E/Right-Click Parry</span>
       </div>
     </div>
   );

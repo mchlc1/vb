@@ -10,6 +10,7 @@ import { WORLD_LOCATIONS, type LocationId } from './locations.ts';
 import {
   GLADIATOR_WEAPONS,
   type AttackDirection,
+  type AttackPattern,
   type WeaponId,
 } from './weapons.ts';
 
@@ -106,10 +107,13 @@ export type ClientWsMessage =
       type: 'duel:input';
       seq: number;
       moveDir: number;
+      strafeDir?: number;
       guardHeld: boolean;
       attackEdge: boolean;
       dashEdge: boolean;
+      evadeEdge?: boolean;
       attackDir?: AttackDirection;
+      attackPattern?: AttackPattern;
       heavyEdge?: boolean;
       feintEdge?: boolean;
     }
@@ -155,6 +159,10 @@ function isValidWeaponId(value: unknown): value is WeaponId {
 
 function isValidAttackDirection(value: unknown): value is AttackDirection {
   return value === 'high' || value === 'mid' || value === 'low';
+}
+
+function isValidAttackPattern(value: unknown): value is AttackPattern {
+  return value === 'horizontal' || value === 'vertical' || value === 'diagonal' || value === 'thrust';
 }
 
 export function validateClientWsMessage(raw: unknown): ClientMessageValidationResult {
@@ -313,6 +321,9 @@ export function validateClientWsMessage(raw: unknown): ClientMessageValidationRe
       if (typeof raw.moveDir !== 'number' || !Number.isFinite(raw.moveDir)) {
         return { ok: false, error: 'Arah gerak (moveDir) tidak valid.' };
       }
+      if (raw.strafeDir !== undefined && (typeof raw.strafeDir !== 'number' || !Number.isFinite(raw.strafeDir))) {
+        return { ok: false, error: 'Arah langkah samping (strafeDir) tidak valid.' };
+      }
       if (
         typeof raw.guardHeld !== 'boolean' ||
         typeof raw.attackEdge !== 'boolean' ||
@@ -320,8 +331,14 @@ export function validateClientWsMessage(raw: unknown): ClientMessageValidationRe
       ) {
         return { ok: false, error: 'Status aksi duel:input harus boolean.' };
       }
+      if (raw.evadeEdge !== undefined && typeof raw.evadeEdge !== 'boolean') {
+        return { ok: false, error: 'evadeEdge harus boolean.' };
+      }
       if (raw.attackDir !== undefined && !isValidAttackDirection(raw.attackDir)) {
         return { ok: false, error: 'Arah serangan (attackDir) tidak valid.' };
+      }
+      if (raw.attackPattern !== undefined && !isValidAttackPattern(raw.attackPattern)) {
+        return { ok: false, error: 'Pola serangan (attackPattern) tidak valid.' };
       }
       if (raw.heavyEdge !== undefined && typeof raw.heavyEdge !== 'boolean') {
         return { ok: false, error: 'heavyEdge harus boolean.' };
@@ -335,10 +352,13 @@ export function validateClientWsMessage(raw: unknown): ClientMessageValidationRe
           type: 'duel:input',
           seq: raw.seq,
           moveDir: Math.max(-1, Math.min(1, raw.moveDir)),
+          ...(raw.strafeDir !== undefined ? { strafeDir: Math.max(-1, Math.min(1, raw.strafeDir)) } : {}),
           guardHeld: raw.guardHeld,
           attackEdge: raw.attackEdge,
           dashEdge: raw.dashEdge,
+          ...(raw.evadeEdge !== undefined ? { evadeEdge: raw.evadeEdge } : {}),
           ...(raw.attackDir !== undefined ? { attackDir: raw.attackDir } : {}),
+          ...(raw.attackPattern !== undefined ? { attackPattern: raw.attackPattern } : {}),
           ...(raw.heavyEdge !== undefined ? { heavyEdge: raw.heavyEdge } : {}),
           ...(raw.feintEdge !== undefined ? { feintEdge: raw.feintEdge } : {}),
         },

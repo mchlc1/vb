@@ -13,10 +13,12 @@ import {
   type ScreenFxKind,
 } from './components/CombatHud';
 import { GameModal } from './components/GameModal';
+import { GuideBookModal } from './components/GuideBookModal';
 import { ProgressionModal } from './components/ProgressionModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { mountArenaScene, type ArenaSceneHandle, type CameraPerspective } from './game/arenaScene';
 import {
+  classifyFighterMovementState,
   createInitialDuelState,
   setDuelDifficulty,
   setPlayerCharacter,
@@ -29,6 +31,7 @@ import {
   type DuelState,
   type GameScreenState,
   type MatchStats,
+  type PlayerActionInputs,
 } from './game/combatEngine';
 import { getCharactersForLocation, getCharacterSpec, type CharacterId } from './game/characters';
 import {
@@ -38,6 +41,14 @@ import {
   isSengokuLocation,
   type LocationId,
 } from './game/locations';
+import {
+  generateReferenceDemoInputs,
+  getReferenceMoveSpec,
+  getReferenceMovesForCategory,
+  REFERENCE_MOVES,
+  type ReferenceCategoryId,
+  type ReferenceMoveId,
+} from './game/movementReference';
 import {
   MultiplayerClient,
   type TransportMode,
@@ -54,6 +65,7 @@ import {
   getWeaponByHotkey,
   getWeaponsForLocation,
   type AttackDirection,
+  type AttackPattern,
   type WeaponId,
 } from './game/weapons';
 import { SoundFX } from './game/soundFx';
@@ -82,6 +94,7 @@ function getInitialParams(): {
   screen: GameScreenState;
   roomCode: string | null;
   perspective: CameraPerspective;
+  mode: DuelMode;
 } {
   if (typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search);
@@ -89,14 +102,15 @@ function getInitialParams(): {
       params.get('perspective') === 'tpp' ? 'tpp' : 'fpp';
     const room = params.get('room');
     if (room && room.trim().length > 0) {
-      return { screen: 'title', roomCode: room.trim().toUpperCase(), perspective };
+      return { screen: 'title', roomCode: room.trim().toUpperCase(), perspective, mode: 'multiplayer' };
     }
+    const modeParam: DuelMode = params.get('mode') === 'reference' ? 'reference' : 'solo';
     if (params.get('autostart') === '1') {
-      return { screen: 'playing', roomCode: null, perspective };
+      return { screen: 'playing', roomCode: null, perspective, mode: modeParam };
     }
-    return { screen: 'title', roomCode: null, perspective };
+    return { screen: 'title', roomCode: null, perspective, mode: modeParam };
   }
-  return { screen: 'title', roomCode: null, perspective: 'fpp' };
+  return { screen: 'title', roomCode: null, perspective: 'fpp', mode: 'solo' };
 }
 
 function buildHudSnapshot(
@@ -108,6 +122,7 @@ function buildHudSnapshot(
     !isSlot2 && heldDirection ? heldDirection : state.player.attackDirection;
   const botDir =
     isSlot2 && heldDirection ? heldDirection : state.bot.attackDirection;
+  const trackedFighter = isSlot2 ? state.bot : state.player;
   return {
     mode: state.mode,
     location: state.location,
@@ -124,6 +139,7 @@ function buildHudSnapshot(
     playerGuarding: state.player.isGuarding,
     playerDirection: playerDir,
     playerComboStep: state.player.comboStep,
+    playerMovementState: classifyFighterMovementState(trackedFighter, isSlot2 ? -1 : 1),
     botCharacter: state.bot.character,
     botWeapon: state.bot.weapon,
     botHp: state.bot.hp,
@@ -149,7 +165,17 @@ export default function App() {
   const pipCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const duelRef = useRef<DuelState>(
-    createInitialDuelState(initialScreen, 'gladius', 'gladius', 'murmillo', 'colosseum', 'hard')
+    createInitialDuelState(
+      initialScreen,
+      'gladius',
+      'gladius',
+      'murmillo',
+      'colosseum',
+      'hard',
+      0,
+      false,
+      initialParams.mode
+    )
   );
   const arenaRef = useRef<ArenaSceneHandle | null>(null);
   const sfxRef = useRef<SoundFX>(new SoundFX());
@@ -166,6 +192,8 @@ export default function App() {
   const heavyAttackEdgeRef = useRef(false);
   const feintEdgeRef = useRef(false);
   const dashEdgeRef = useRef(false);
+  const evadeEdgeRef = useRef(false);
+  const attackPatternOverrideRef = useRef<AttackPattern | undefined>(undefined);
   const calloutIdRef = useRef(1);
   const screenFxIdRef = useRef(1);
   const screenFxTimerRef = useRef<number | null>(null);
@@ -174,7 +202,16 @@ export default function App() {
   const lastP2FootstepDistRef = useRef(0);
   const autoJoinAttemptedRef = useRef(false);
 
-  const [duelMode, setDuelMode] = useState<DuelMode>(initialRoomCode ? 'multiplayer' : 'solo');
+  const [duelMode, setDuelMode] = useState<DuelMode>(initialParams.mode);
+  const [refMoveId, setRefMoveId] = useState<ReferenceMoveId>('stance_idle');
+  const [refCategoryId, setRefCategoryId] = useState<ReferenceCategoryId>('stance');
+  const [refAutoCycle, setRefAutoCycle] = useState(false);
+  const refMoveIdRef = useRef<ReferenceMoveId>('stance_idle');
+  refMoveIdRef.current = refMoveId;
+  const refAutoCycleRef = useRef(false);
+  refAutoCycleRef.current = refAutoCycle;
+  const refCycleTimerRef = useRef(0);
+
   const [screen, setScreen] = useState<GameScreenState>(initialScreen);
   const [perspective, setPerspective] = useState<CameraPerspective>(initialParams.perspective);
   const [selectedLocation, setSelectedLocation] = useState<LocationId>('colosseum');
@@ -182,6 +219,7 @@ export default function App() {
   const [selectedCharacter, setSelectedCharacter] = useState<CharacterId>('murmillo');
   const [selectedWeapon, setSelectedWeapon] = useState<WeaponId>('gladius');
   const [showAudit, setShowAudit] = useState(false);
+  const [showGuideBook, setShowGuideBook] = useState(false);
   const [showProgression, setShowProgression] = useState(false);
   const [visionEnabled, setVisionEnabled] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -296,6 +334,8 @@ export default function App() {
     heavyAttackEdgeRef.current = false;
     feintEdgeRef.current = false;
     dashEdgeRef.current = false;
+    evadeEdgeRef.current = false;
+    attackPatternOverrideRef.current = undefined;
     if (screenFxTimerRef.current !== null) {
       window.clearTimeout(screenFxTimerRef.current);
       screenFxTimerRef.current = null;
@@ -423,6 +463,11 @@ export default function App() {
             handle?.spawnSparkBurst(ev.x, ev.y, 0x38bdf8, 8, 3.4);
             if (ev.label) pushCallout(ev.label, 'cyan');
             break;
+          case 'EVADE':
+            sfxRef.current.dash();
+            triggerScreenFx('evade');
+            if (ev.label) pushCallout(ev.label, 'cyan');
+            break;
           case 'DASH':
             sfxRef.current.dash();
             triggerScreenFx('dash');
@@ -520,6 +565,7 @@ export default function App() {
         setSelectedLocation(snap.location);
         setCallouts([]);
         setShowAudit(false);
+        setShowGuideBook(false);
         setShowProgression(false);
         setHud(buildHudSnapshot(next));
         setScreen('playing');
@@ -674,6 +720,10 @@ export default function App() {
       duelRef.current.mode = 'solo';
       duelRef.current.bot.isHuman = false;
       setHud(buildHudSnapshot(duelRef.current));
+    } else if (nextMode === 'reference') {
+      duelRef.current.mode = 'reference';
+      duelRef.current.bot.isHuman = true;
+      setHud(buildHudSnapshot(duelRef.current));
     } else {
       duelRef.current.mode = 'multiplayer';
       setHud(buildHudSnapshot(duelRef.current));
@@ -759,6 +809,7 @@ export default function App() {
 
   const startNewDuel = useCallback(() => {
     if (duelModeRef.current === 'multiplayer') return;
+    const isRef = duelModeRef.current === 'reference';
     sfxRef.current.unlock();
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
@@ -767,6 +818,7 @@ export default function App() {
     matchRecordedRef.current = false;
     setLastMatchReward(null);
     lastFootstepDistRef.current = 0;
+    refCycleTimerRef.current = 0;
     const fresh = createInitialDuelState(
       'playing',
       selectedWeaponRef.current,
@@ -774,16 +826,18 @@ export default function App() {
       selectedCharacterRef.current,
       selectedLocationRef.current,
       selectedDifficultyRef.current,
-      3,
-      visionEnabledRef.current
+      isRef ? 0 : 3,
+      isRef ? false : visionEnabledRef.current,
+      isRef ? 'reference' : 'solo'
     );
     duelRef.current = fresh;
-    if (!visionEnabledRef.current) {
+    if (!isRef && !visionEnabledRef.current) {
       sfxRef.current.countdownBeep(false);
     }
     setHud(buildHudSnapshot(fresh));
     setCallouts([]);
     setShowAudit(false);
+    setShowGuideBook(false);
     setShowProgression(false);
     setScreen('playing');
     syncBodyState('playing');
@@ -792,13 +846,18 @@ export default function App() {
   const returnToTitle = useCallback(() => {
     clearInputs();
     lastFootstepDistRef.current = 0;
+    refCycleTimerRef.current = 0;
+    const targetMode: DuelMode = duelModeRef.current === 'reference' ? 'reference' : 'solo';
     const fresh = createInitialDuelState(
       'title',
       selectedWeaponRef.current,
       'gladius',
       selectedCharacterRef.current,
       selectedLocationRef.current,
-      selectedDifficultyRef.current
+      selectedDifficultyRef.current,
+      0,
+      false,
+      targetMode
     );
     duelRef.current = fresh;
     setHud(buildHudSnapshot(fresh));
@@ -806,6 +865,32 @@ export default function App() {
     setScreen('title');
     syncBodyState('title');
   }, [clearInputs, syncBodyState]);
+
+  const handleSelectRefCategory = useCallback((category: ReferenceCategoryId) => {
+    setRefCategoryId(category);
+    const first = getReferenceMovesForCategory(category)[0];
+    if (first) {
+      setRefMoveId(first.id);
+      refMoveIdRef.current = first.id;
+      refCycleTimerRef.current = 0;
+    }
+  }, []);
+
+  const handleSelectRefMove = useCallback((moveId: ReferenceMoveId) => {
+    const spec = getReferenceMoveSpec(moveId);
+    setRefMoveId(moveId);
+    refMoveIdRef.current = moveId;
+    setRefCategoryId(spec.category);
+    refCycleTimerRef.current = 0;
+  }, []);
+
+  const handleToggleRefAutoCycle = useCallback(() => {
+    setRefAutoCycle((prev) => {
+      const next = !prev;
+      refAutoCycleRef.current = next;
+      return next;
+    });
+  }, []);
 
   const togglePause = useCallback(() => {
     if (duelModeRef.current === 'multiplayer') {
@@ -1003,9 +1088,12 @@ export default function App() {
         const isPausedLocal = screenRef.current === 'paused';
         const keys = keysHeldRef.current;
         let moveDir = 0;
+        let strafeDir = 0;
         if (!isPausedLocal) {
           if (keys.has('KeyA') || keys.has('ArrowLeft')) moveDir -= 1;
           if (keys.has('KeyD') || keys.has('ArrowRight')) moveDir += 1;
+          if (keys.has('KeyZ')) strafeDir -= 1;
+          if (keys.has('KeyX')) strafeDir += 1;
           if (moveDir === 0 && touchMoveDirRef.current !== 0) {
             moveDir = touchMoveDirRef.current;
           }
@@ -1015,18 +1103,44 @@ export default function App() {
         if (!isPausedLocal && moveDir === 0 && cvSnap && cvSnap.active) {
           moveDir = cvSnap.tiltMoveDir;
         }
+        if (!isPausedLocal && strafeDir === 0 && cvSnap && cvSnap.active && Math.abs(cvSnap.strafeDir) > 0.25) {
+          strafeDir = cvSnap.strafeDir;
+        }
 
-        const attackDirection: AttackDirection =
+        const cvStrikeIntent =
+          !isPausedLocal && visionEnabledRef.current
+            ? visionRef.current.consumeAttackIntent()
+            : null;
+        const cvEvadeTriggered =
+          !isPausedLocal && visionEnabledRef.current
+            ? visionRef.current.consumeEvadeEdge()
+            : false;
+
+        const keyDirection: AttackDirection | null =
           !isPausedLocal && (keys.has('KeyW') || keys.has('ArrowUp'))
             ? 'high'
             : !isPausedLocal && (keys.has('KeyS') || keys.has('ArrowDown'))
             ? 'low'
-            : touchDirectionRef.current;
+            : null;
+
+        const guardHeld =
+          !isPausedLocal &&
+          (keys.has('KeyE') ||
+            rightMouseHeldRef.current ||
+            touchGuardHeldRef.current ||
+            Boolean(cvSnap && cvSnap.active && (cvSnap.isShieldRaised || cvSnap.isOpenPalm)));
+
+        const attackDirection: AttackDirection =
+          keyDirection ??
+          (cvStrikeIntent?.triggered
+            ? cvStrikeIntent.direction
+            : guardHeld && cvSnap && cvSnap.active && cvSnap.isShieldRaised
+            ? cvSnap.guardDirection
+            : touchDirectionRef.current);
 
         const attackJustPressed =
           !isPausedLocal &&
-          (attackEdgeRef.current ||
-            (visionEnabledRef.current && visionRef.current.consumeAttackEdge()));
+          (attackEdgeRef.current || Boolean(cvStrikeIntent?.triggered));
         attackEdgeRef.current = false;
 
         const heavyAttackJustPressed = !isPausedLocal && heavyAttackEdgeRef.current;
@@ -1038,12 +1152,14 @@ export default function App() {
         const dashJustPressed = !isPausedLocal && dashEdgeRef.current;
         dashEdgeRef.current = false;
 
-        const guardHeld =
-          !isPausedLocal &&
-          (keys.has('KeyE') ||
-            rightMouseHeldRef.current ||
-            touchGuardHeldRef.current ||
-            Boolean(cvSnap && cvSnap.active && (cvSnap.isShieldRaised || cvSnap.isOpenPalm)));
+        const evadeJustPressed = !isPausedLocal && (evadeEdgeRef.current || cvEvadeTriggered);
+        evadeEdgeRef.current = false;
+
+        const attackPattern = !isPausedLocal
+          ? attackPatternOverrideRef.current ??
+            (cvStrikeIntent?.triggered ? cvStrikeIntent.pattern : undefined)
+          : undefined;
+        attackPatternOverrideRef.current = undefined;
 
         // Multiplayer: send input to authoritative server, predict local fighter & interpolate remote fighter
         if (state.mode === 'multiplayer') {
@@ -1055,7 +1171,10 @@ export default function App() {
             dashJustPressed,
             attackDirection,
             heavyAttackJustPressed,
-            feintJustPressed
+            feintJustPressed,
+            strafeDir,
+            attackPattern,
+            evadeJustPressed
           );
           const inputSeqForFrame =
             sendRes?.seq ?? mpClientRef.current?.getCurrentInputSeq() ?? 1;
@@ -1072,7 +1191,10 @@ export default function App() {
             performance.now(),
             attackDirection,
             heavyAttackJustPressed,
-            feintJustPressed
+            feintJustPressed,
+            strafeDir,
+            attackPattern,
+            evadeJustPressed
           );
 
           sfxRef.current.tickAmbient(state.location, true, dt);
@@ -1100,25 +1222,85 @@ export default function App() {
           return;
         }
 
-        // Solo mode: local simulation step
+        // Solo or Movement Reference mode: local simulation step
         const prevPlayerHp = state.player.hp;
         const prevBotHp = state.bot.hp;
         const prevWaitingCam = state.waitingForCamera;
         const prevCountdownCeil = Math.ceil(state.countdownTimer);
         const prevScreen = state.screen;
 
-        stepDuelSimulation(state, dt, {
-          moveDir,
-          attackJustPressed,
-          heavyAttackJustPressed,
-          feintJustPressed,
-          attackDirection,
-          guardHeld,
-          dashJustPressed,
-          realDt: rawDt,
-          cameraReady: !visionEnabledRef.current || Boolean(cvSnap && cvSnap.modelsReady),
-          cameraErrored: Boolean(cvSnap && cvSnap.statusTone === 'error'),
-        });
+        if (state.mode === 'reference') {
+          const spec = getReferenceMoveSpec(refMoveIdRef.current);
+          const prevTimer = refCycleTimerRef.current;
+          let nextTimer = prevTimer + dt;
+          let wrapped = false;
+          if (nextTimer >= spec.durationSec) {
+            wrapped = true;
+            if (refAutoCycleRef.current) {
+              const idx = REFERENCE_MOVES.findIndex((m) => m.id === spec.id);
+              const nextSpec = REFERENCE_MOVES[(idx + 1) % REFERENCE_MOVES.length];
+              refMoveIdRef.current = nextSpec.id;
+              setRefMoveId(nextSpec.id);
+              setRefCategoryId(nextSpec.category);
+              nextTimer = 0;
+            } else {
+              nextTimer = nextTimer % spec.durationSec;
+            }
+          }
+          refCycleTimerRef.current = nextTimer;
+
+          const schedule = generateReferenceDemoInputs(
+            refMoveIdRef.current,
+            nextTimer,
+            wrapped ? 0 : prevTimer,
+            state
+          );
+          const p1Inputs: PlayerActionInputs = { ...schedule.p1Inputs };
+          if (!isPausedLocal) {
+            if (moveDir !== 0) p1Inputs.moveDir = moveDir;
+            if (strafeDir !== 0) p1Inputs.strafeDir = strafeDir;
+            if (attackJustPressed) {
+              p1Inputs.attackJustPressed = true;
+              p1Inputs.attackDirection = attackDirection;
+              if (attackPattern) p1Inputs.attackPattern = attackPattern;
+            }
+            if (heavyAttackJustPressed) {
+              p1Inputs.heavyAttackJustPressed = true;
+              p1Inputs.attackDirection = attackDirection;
+              if (attackPattern) p1Inputs.attackPattern = attackPattern;
+            }
+            if (feintJustPressed) p1Inputs.feintJustPressed = true;
+            if (guardHeld) {
+              p1Inputs.guardHeld = true;
+              p1Inputs.attackDirection = attackDirection;
+            }
+            if (dashJustPressed) p1Inputs.dashJustPressed = true;
+            if (evadeJustPressed) p1Inputs.evadeJustPressed = true;
+          }
+
+          stepDuelSimulation(state, dt, {
+            ...p1Inputs,
+            p2Inputs: schedule.p2Inputs,
+            realDt: rawDt,
+            cameraReady: true,
+          });
+        } else {
+          stepDuelSimulation(state, dt, {
+            moveDir,
+            strafeDir,
+            attackJustPressed,
+            heavyAttackJustPressed,
+            feintJustPressed,
+            attackDirection,
+            attackPattern,
+            guardHeld,
+            dashJustPressed,
+            evadeJustPressed,
+            realDt: rawDt,
+            cameraReady: !visionEnabledRef.current || Boolean(cvSnap && cvSnap.modelsReady),
+            cameraErrored: Boolean(cvSnap && cvSnap.statusTone === 'error'),
+          });
+        }
 
         sfxRef.current.tickAmbient(state.location, state.screen === 'playing', dt);
         const muddyTerrain =
@@ -1194,8 +1376,8 @@ export default function App() {
 
       const cur = screenRef.current;
 
-      if (e.code === 'KeyL' && !e.repeat && !showAudit) {
-        if (duelModeRef.current === 'solo' || cur === 'title') {
+      if (e.code === 'KeyL' && !e.repeat && !showAudit && !showGuideBook) {
+        if (duelModeRef.current !== 'multiplayer' || cur === 'title') {
           e.preventDefault();
           const validLoc = getNextLocationId(selectedLocationRef.current);
           handleSelectLocation(validLoc);
@@ -1205,8 +1387,8 @@ export default function App() {
 
       const activeLocForHotkeys = mpRoomRef.current?.location ?? selectedLocationRef.current;
       const hotkeyWeapon = getWeaponByHotkey(e.key, activeLocForHotkeys);
-      if (hotkeyWeapon && !showAudit) {
-        if (duelModeRef.current === 'solo' || cur === 'title') {
+      if (hotkeyWeapon && !showAudit && !showGuideBook) {
+        if (duelModeRef.current !== 'multiplayer' || cur === 'title') {
           // Ensure hotkey weapon is valid in current era
           const allowed = getWeaponsForLocation(activeLocForHotkeys).some((w) => w.id === hotkeyWeapon);
           if (allowed) {
@@ -1217,8 +1399,8 @@ export default function App() {
         return;
       }
 
-      if (cur === 'title' && !showAudit && !showProgression) {
-        if ((e.code === 'Enter' || e.code === 'Space') && duelModeRef.current === 'solo') {
+      if (cur === 'title' && !showAudit && !showGuideBook && !showProgression) {
+        if ((e.code === 'Enter' || e.code === 'Space') && duelModeRef.current !== 'multiplayer') {
           e.preventDefault();
           startNewDuel();
         }
@@ -1228,6 +1410,12 @@ export default function App() {
       if (showProgression && e.code === 'Escape') {
         e.preventDefault();
         setShowProgression(false);
+        return;
+      }
+
+      if (showGuideBook && e.code === 'Escape') {
+        e.preventDefault();
+        setShowGuideBook(false);
         return;
       }
 
@@ -1242,7 +1430,7 @@ export default function App() {
         return;
       }
 
-      if (e.code === 'KeyV' && !e.repeat && !showAudit && !showProgression) {
+      if (e.code === 'KeyV' && !e.repeat && !showAudit && !showGuideBook && !showProgression) {
         e.preventDefault();
         togglePerspective();
         return;
@@ -1256,7 +1444,7 @@ export default function App() {
         return;
       }
 
-      if (e.code === 'KeyR' && cur === 'playing' && duelModeRef.current === 'solo') {
+      if (e.code === 'KeyR' && cur === 'playing' && duelModeRef.current !== 'multiplayer') {
         e.preventDefault();
         startNewDuel();
         return;
@@ -1270,6 +1458,13 @@ export default function App() {
           sfxRef.current.unlock();
           attackEdgeRef.current = true;
         }
+      } else if (e.code === 'KeyT') {
+        e.preventDefault();
+        if (!e.repeat) {
+          sfxRef.current.unlock();
+          attackPatternOverrideRef.current = 'thrust';
+          attackEdgeRef.current = true;
+        }
       } else if (e.code === 'KeyF' || e.code === 'KeyQ') {
         e.preventDefault();
         if (!e.repeat) {
@@ -1281,6 +1476,12 @@ export default function App() {
         if (!e.repeat) {
           sfxRef.current.unlock();
           feintEdgeRef.current = true;
+        }
+      } else if (e.code === 'KeyG') {
+        e.preventDefault();
+        if (!e.repeat) {
+          sfxRef.current.unlock();
+          evadeEdgeRef.current = true;
         }
       } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyK') {
         e.preventDefault();
@@ -1317,6 +1518,7 @@ export default function App() {
     handleSelectLocation,
     handleSelectWeapon,
     showAudit,
+    showGuideBook,
     showProgression,
     startNewDuel,
     toggleMute,
@@ -1380,6 +1582,7 @@ export default function App() {
           onOpenProgression={() => setShowProgression(true)}
           onStart={startNewDuel}
           onOpenAudit={() => setShowAudit(true)}
+          onOpenGuideBook={() => setShowGuideBook(true)}
           wsStatus={wsStatus}
           mpTransportMode={mpTransportMode}
           mpBusy={mpBusy}
@@ -1461,6 +1664,12 @@ export default function App() {
           mpP2Name={mpRoom?.players[2]?.name ?? 'Pemain 2'}
           mpPingMs={mpPingMs}
           mpDisconnectNotice={mpRoom?.disconnectNotice ?? null}
+          refMoveId={refMoveId}
+          refCategoryId={refCategoryId}
+          refAutoCycle={refAutoCycle}
+          onSelectRefCategory={handleSelectRefCategory}
+          onSelectRefMove={handleSelectRefMove}
+          onToggleRefAutoCycle={handleToggleRefAutoCycle}
         />
       )}
 
@@ -1497,7 +1706,24 @@ export default function App() {
         />
       )}
 
-      {showAudit && <AuditModal onClose={() => setShowAudit(false)} />}
+      {showAudit && (
+        <AuditModal
+          onClose={() => setShowAudit(false)}
+          onOpenGuideBook={() => {
+            setShowAudit(false);
+            setShowGuideBook(true);
+          }}
+        />
+      )}
+      {showGuideBook && (
+        <GuideBookModal
+          onClose={() => setShowGuideBook(false)}
+          onOpenPoster={() => {
+            setShowGuideBook(false);
+            setShowAudit(true);
+          }}
+        />
+      )}
       {showProgression && (
         <ProgressionModal
           profile={playerProfile}
